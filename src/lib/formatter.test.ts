@@ -77,6 +77,27 @@ describe("formatSql", () => {
 		expect(parentIdx).toBeLessThan(childIdx);
 	});
 
+	test("keeps tables whose names differ only by non-ASCII case", () => {
+		// SQLite folds only ASCII when comparing identifiers, so "Ä" and "ä" are distinct tables.
+		const upper = makeTable({
+			name: "Ä",
+			sql: 'CREATE TABLE "Ä" (id INTEGER PRIMARY KEY)',
+		});
+		const lower = makeTable({
+			name: "ä",
+			sql: 'CREATE TABLE "ä" (id INTEGER PRIMARY KEY, upper_id INTEGER REFERENCES "Ä"(id))',
+			foreignKeys: [makeFk("Ä")],
+		});
+
+		const output = formatSql(makeSchema([lower, upper]));
+
+		const upperIdx = output.indexOf('CREATE TABLE "Ä"');
+		const lowerIdx = output.indexOf('CREATE TABLE "ä"');
+		expect(upperIdx).toBeGreaterThanOrEqual(0);
+		expect(lowerIdx).toBeGreaterThanOrEqual(0);
+		expect(upperIdx).toBeLessThan(lowerIdx);
+	});
+
 	test("tolerates circular foreign key dependencies", () => {
 		const a = makeTable({
 			name: "a",

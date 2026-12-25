@@ -151,7 +151,7 @@ This document catalogs every explicit and implicit state machine in `turso-intro
 | From | Event / Guard | To | Notes |
 | --- | --- | --- | --- |
 | `Unvisited` | `visit(tableKey)` | `Visiting` | Iterates `table.foreignKeys` |
-| `Visiting` | `fk.table.toLowerCase()` resolves to another table in `tableMap` | Recurse `visit(depKey)` | Case-insensitive lookup (fixed B12) |
+| `Visiting` | `asciiLower(fk.table)` resolves to another table in `tableMap` | Recurse `visit(depKey)` | ASCII-only case-insensitive lookup (fixed B12); non-ASCII case variants stay distinct keys |
 | `Visiting` | Re-entered while `visiting.has(tableKey)` | Return (cycle broken) | Continues caller |
 | `Visiting` | All dependencies visited | `Visited` | Appends table to `sorted` |
 | `Visited` | `visit(tableKey)` | No-op | Already emitted |

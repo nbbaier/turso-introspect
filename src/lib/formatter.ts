@@ -1,4 +1,5 @@
 import type { Schema, Table } from "./schema.js";
+import { asciiLower } from "./utils.js";
 
 export function formatJson(schema: Schema): string {
 	return JSON.stringify(schema, null, 2);
@@ -73,7 +74,7 @@ export function formatSql(
 }
 
 function sortTablesTopologically(tables: Table[]): Table[] {
-	const tableMap = new Map(tables.map((t) => [t.name.toLowerCase(), t]));
+	const tableMap = new Map(tables.map((t) => [asciiLower(t.name), t]));
 	const visited = new Set<string>();
 	const visiting = new Set<string>(); // for cycle detection
 	const sorted: Table[] = [];
@@ -92,7 +93,7 @@ function sortTablesTopologically(tables: Table[]): Table[] {
 		if (table) {
 			for (const fk of table.foreignKeys) {
 				// Dependency: 'table' depends on 'fk.table' (SQLite table names are ASCII case-insensitive)
-				const depKey = fk.table.toLowerCase();
+				const depKey = asciiLower(fk.table);
 				if (depKey !== tableKey && tableMap.has(depKey)) {
 					visit(depKey);
 				}
@@ -105,7 +106,7 @@ function sortTablesTopologically(tables: Table[]): Table[] {
 	}
 
 	for (const table of tables) {
-		visit(table.name.toLowerCase());
+		visit(asciiLower(table.name));
 	}
 
 	return sorted;
