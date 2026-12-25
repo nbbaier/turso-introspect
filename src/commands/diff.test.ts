@@ -1,5 +1,9 @@
-import { describe, expect, test } from "bun:test";
-import { stripGeneratedHeader } from "./diff.js";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createClient } from "@libsql/client";
+import { diff, stripGeneratedHeader } from "./diff.js";
 
 describe("stripGeneratedHeader", () => {
 	test("removes the generated header, leaving the body intact", () => {
@@ -92,5 +96,94 @@ describe("stripGeneratedHeader", () => {
 		].join("\n");
 
 		expect(stripGeneratedHeader(a)).toBe(stripGeneratedHeader(b));
+	});
+});
+
+describe("diff source classification (B7, B8, B9)", () => {
+	let tempDir: string;
+
+	beforeAll(async () => {
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "turso-diff-test-"));
+	});
+
+	afterAll(async () => {
+		await fs.rm(tempDir, { recursive: true, force: true });
+	});
+
+	test("classifies a bare CWD SQLite file without extension as local SQLite, not remote DB (B7)", async () => {
+		const originalCwd = process.cwd();
+		const dbFile = path.join(tempDir, "bare_sqlite_file");
+		const client = createClient({ url: `file:${dbFile}` });
+		await client.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)");
+		client.close();
+
+		const sqlFile = path.join(tempDir, "expected.sql");
+		await fs.writeFile(
+			sqlFile,
+			"-- Table: users\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n\n",
+		);
+
+		process.chdir(tempDir);
+		try {
+			await expect(
+				diff("bare_sqlite_file", "expected.sql", { quiet: true }),
+			).resolves.toBeUndefined();
+		} finally {
+			process.chdir(originalCwd);
+		}
+	});
+
+	test("surfaces read errors on unreadable schema files instead of falling through to DB connection (B8)", async () => {
+		const unreadableFile = path.join(tempDir, "unreadable.sql");
+		const validFile = path.join(tempDir, "valid.sql");
+		await fs.writeFile(unreadableFile, "CREATE TABLE a (id INT);");
+		await fs.writeFile(validFile, "CREATE TABLE a (id INT);");
+		await fs.chmod(unreadableFile, 0o000);
+
+		try {
+			// Skip assertion if running as root (where chmod 000 is still readable)
+			if (process.getuid?.() !== 0) {
+				await expect(
+					diff(unreadableFile, validFile, { quiet: true }),
+				).rejects.toThrow(/EACCES|permission denied/i);
+			}
+		} finally {
+			await fs.chmod(unreadableFile, 0o644);
+		}
+	});
+
+	test("expands tilde paths for schema files instead of opening them as SQLite databases (B9)", async () => {
+		const schemaA = path.join(tempDir, "tilde-a.sql");
+		const schemaB = path.join(tempDir, "tilde-b.sql");
+		await fs.writeFile(schemaA, "CREATE TABLE items (id INTEGER PRIMARY KEY);");
+		await fs.writeFile(schemaB, "CREATE TABLE items (id INTEGER PRIMARY KEY);");
+
+		const proc = Bun.spawn(
+			[
+				"bun",
+				"run",
+				"src/index.ts",
+				"diff",
+				"~/tilde-a.sql",
+				"~/tilde-b.sql",
+				"-q",
+			],
+			{
+				cwd: process.cwd(),
+				env: { ...process.env, HOME: tempDir },
+				stdout: "pipe",
+				stderr: "pipe",
+			},
+		);
+
+		const [stdout, stderr, exitCode] = await Promise.all([
+			new Response(proc.stdout).text(),
+			new Response(proc.stderr).text(),
+			proc.exited,
+		]);
+
+		expect(stderr).toBe("");
+		expect(stdout).toBe("");
+		expect(exitCode).toBe(0);
 	});
 });

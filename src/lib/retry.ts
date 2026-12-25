@@ -1,5 +1,19 @@
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) {
+		return Promise.reject(signal.reason ?? new Error("Operation aborted"));
+	}
+
+	return new Promise((resolve, reject) => {
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(signal?.reason ?? new Error("Operation aborted"));
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
 }
 
 function errorMessage(error: unknown): string {
@@ -11,6 +25,8 @@ function errorMessage(error: unknown): string {
 export interface RetryOptions {
 	retries: number;
 	baseDelayMs: number;
+	shouldRetry?: (error: unknown) => boolean;
+	signal?: AbortSignal;
 }
 
 export class RetryError extends Error {
@@ -27,20 +43,34 @@ export async function withRetry<T>(
 	fn: () => Promise<T>,
 	options: RetryOptions,
 ): Promise<T> {
-	const retries = Math.max(0, options.retries);
-	const baseDelayMs = Math.max(0, options.baseDelayMs);
+	const retries = Number.isFinite(options.retries)
+		? Math.max(0, Math.trunc(options.retries))
+		: 0;
+	const baseDelayMs = Number.isFinite(options.baseDelayMs)
+		? Math.max(0, options.baseDelayMs)
+		: 0;
 
 	let lastError: unknown;
 	for (let attempt = 0; attempt <= retries; attempt++) {
+		if (options.signal?.aborted) {
+			throw options.signal.reason ?? new Error("Operation aborted");
+		}
+
 		try {
 			return await fn();
 		} catch (error: unknown) {
 			lastError = error;
+			if (options.signal?.aborted) {
+				throw error;
+			}
+			if (options.shouldRetry && !options.shouldRetry(error)) {
+				throw error;
+			}
 			if (attempt >= retries) break;
 
 			const delayMs = baseDelayMs * 2 ** attempt;
 			if (delayMs > 0) {
-				await sleep(delayMs);
+				await sleep(delayMs, options.signal);
 			}
 		}
 	}

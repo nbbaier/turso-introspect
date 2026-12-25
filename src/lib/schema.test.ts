@@ -109,6 +109,40 @@ describe("introspectSchema", () => {
 		]);
 	});
 
+	test("cancels pending batch retries before starting the pragma fallback", async () => {
+		const events: string[] = [];
+		const fallbackClient = new Proxy(client, {
+			get(target, property, receiver) {
+				if (property === Symbol.for("turso-introspect.cancelPendingRetries")) {
+					return () => events.push("cancel");
+				}
+				if (property === "execute") {
+					return (statement: Parameters<Client["execute"]>[0]) => {
+						const sql = String(statement);
+						if (sql.includes("pragma_table_info")) {
+							return Promise.reject(
+								new Error("no such table: pragma_table_info"),
+							);
+						}
+						if (/^\s*PRAGMA\b/i.test(sql)) events.push("fallback-query");
+						return target.execute(statement);
+					};
+				}
+				return Reflect.get(target, property, receiver);
+			},
+		});
+
+		const schema = await introspectSchema(fallbackClient, "test-db");
+
+		expect(schema.tables.map((table) => table.name)).toEqual([
+			"posts",
+			"users",
+		]);
+		expect(events.filter((event) => event === "cancel")).toHaveLength(1);
+		expect(events[0]).toBe("cancel");
+		expect(events).toContain("fallback-query");
+	});
+
 	test("fallback introspection handles more tables than one concurrency batch", async () => {
 		const tableDdl = Array.from(
 			{ length: 20 },

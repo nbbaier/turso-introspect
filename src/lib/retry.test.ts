@@ -83,4 +83,83 @@ describe("withRetry", () => {
 
 		expect(calls).toBe(1);
 	});
+
+	test("handles NaN and fractional retries safely (B3)", async () => {
+		let nanCalls = 0;
+		try {
+			await withRetry(
+				async () => {
+					nanCalls++;
+					throw new Error("fail");
+				},
+				{ retries: Number.NaN, baseDelayMs: 0 },
+			);
+			throw new Error("should not resolve");
+		} catch (error) {
+			expect(error).toBeInstanceOf(RetryError);
+			expect((error as RetryError).message).toContain("after 1 attempt:");
+		}
+		expect(nanCalls).toBe(1);
+
+		let fracCalls = 0;
+		try {
+			await withRetry(
+				async () => {
+					fracCalls++;
+					throw new Error("fail");
+				},
+				{ retries: 1.5, baseDelayMs: 0 },
+			);
+			throw new Error("should not resolve");
+		} catch (error) {
+			expect(error).toBeInstanceOf(RetryError);
+			expect((error as RetryError).message).toContain("after 2 attempts:");
+		}
+		expect(fracCalls).toBe(2);
+	});
+
+	test("does not retry when shouldRetry returns false (B1)", async () => {
+		const permanentError = new Error("no such table: pragma_table_info");
+		let calls = 0;
+
+		await expect(
+			withRetry(
+				async () => {
+					calls++;
+					throw permanentError;
+				},
+				{
+					retries: 3,
+					baseDelayMs: 500,
+					shouldRetry: () => false,
+				},
+			),
+		).rejects.toBe(permanentError);
+
+		expect(calls).toBe(1);
+	});
+
+	test("aborts pending backoff immediately when signal aborts (B2)", async () => {
+		const controller = new AbortController();
+		let calls = 0;
+
+		const start = Date.now();
+		const promise = withRetry(
+			async () => {
+				calls++;
+				setTimeout(() => controller.abort(new Error("Client is closed")), 10);
+				throw new Error("transient");
+			},
+			{
+				retries: 3,
+				baseDelayMs: 5000,
+				signal: controller.signal,
+			},
+		);
+
+		await expect(promise).rejects.toThrow("Client is closed");
+		const elapsed = Date.now() - start;
+		expect(calls).toBe(1);
+		expect(elapsed).toBeLessThan(500);
+	});
 });

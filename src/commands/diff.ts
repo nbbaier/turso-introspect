@@ -1,8 +1,10 @@
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import * as Diff from "diff";
-import { createDbClient } from "../lib/db.js";
-import { CliError, invalidArgsError } from "../lib/errors.js";
+import { createDbClient, expandHome } from "../lib/db.js";
+import { invalidArgsError } from "../lib/errors.js";
 import { formatSql } from "../lib/formatter.js";
 import { Logger } from "../lib/logger.js";
 import { introspectSchema } from "../lib/schema.js";
@@ -65,30 +67,30 @@ async function getSchemaSql(
 	options: DiffOptions,
 	logger: Logger,
 ): Promise<string> {
-	if (existsSync(source)) {
-		try {
-			const stats = await fs.stat(source);
-			if (stats.isDirectory()) {
-				throw invalidArgsError(
-					`"${source}" is a directory, expected a file or database`,
-				);
+	const expandedSource = expandHome(source);
+	let dbTarget = source;
+
+	if (existsSync(expandedSource)) {
+		const stats = await fs.stat(expandedSource);
+		if (stats.isDirectory()) {
+			throw invalidArgsError(
+				`"${source}" is a directory, expected a file or database`,
+			);
+		}
+		if (stats.isFile()) {
+			if (await isSqliteDatabaseFile(expandedSource)) {
+				logger.verbose(`Introspecting local SQLite database: ${source}`);
+				dbTarget = pathToFileURL(resolve(expandedSource)).toString();
+			} else {
+				logger.verbose(`Reading schema from file: ${source}`);
+				return await fs.readFile(expandedSource, "utf-8");
 			}
-			if (stats.isFile()) {
-				if (await isSqliteDatabaseFile(source)) {
-					logger.verbose(`Introspecting local SQLite database: ${source}`);
-				} else {
-					logger.verbose(`Reading schema from file: ${source}`);
-					return await fs.readFile(source, "utf-8");
-				}
-			}
-		} catch (e: unknown) {
-			if (e instanceof CliError) throw e;
 		}
 	}
 
 	logger.verbose(`Fetching schema from database: ${source}`);
 	const client = await createDbClient({
-		database: source,
+		database: dbTarget,
 		org: options.org,
 		token: options.token,
 		retries: options.retries,
@@ -115,7 +117,7 @@ export async function diff(db1: string, db2: string, options: DiffOptions) {
 
 	if (
 		options.retries !== undefined &&
-		(!Number.isFinite(options.retries) || options.retries < 0)
+		(!Number.isInteger(options.retries) || options.retries < 0)
 	) {
 		throw invalidArgsError(
 			`Invalid --retries: "${options.retries}". Use a non-negative integer.`,
@@ -123,7 +125,7 @@ export async function diff(db1: string, db2: string, options: DiffOptions) {
 	}
 	if (
 		options.retryDelay !== undefined &&
-		(!Number.isFinite(options.retryDelay) || options.retryDelay < 0)
+		(!Number.isInteger(options.retryDelay) || options.retryDelay < 0)
 	) {
 		throw invalidArgsError(
 			`Invalid --retry-delay: "${options.retryDelay}". Use a non-negative integer (milliseconds).`,
