@@ -1,4 +1,5 @@
 import type { Client } from "@libsql/client";
+import { cancelPendingRetries } from "./db.js";
 import { quoteIdent } from "./utils.js";
 
 export interface Column {
@@ -354,6 +355,9 @@ export async function introspectSchema(
 		}
 
 		// Pragma table-valued functions may be unavailable on some servers.
+		// Sibling batch queries may still be backing off after a transient
+		// failure; stop them so they do not run alongside the fallback.
+		cancelPendingRetries(client);
 		tables = await introspectTablesWithPragmas(
 			client,
 			tableNames,

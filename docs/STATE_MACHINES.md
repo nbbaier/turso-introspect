@@ -77,7 +77,7 @@ This document catalogs every explicit and implicit state machine in `turso-intro
 
 - **I2.1**: `fn()` is invoked at least once (`attempt = 0`) unless already aborted, and at most `Math.trunc(retries) + 1` times for finite `retries >= 0` (`NaN` normalizes to `0`).
 - **I2.2**: Only transient / retryable errors transition from `Attempting` to `WaitingBackoff`; permanent errors (`isRetryableDbError === false`) fail immediately on attempt 0.
-- **I2.3**: Calling `client.close()` aborts the proxy's `AbortController`, cancelling any queued backoff timers so no late `execute` / `batch` runs on a closed client.
+- **I2.3**: Calling `client.close()` aborts the proxy's `AbortController`, cancelling any queued backoff timers so no late `execute` / `batch` runs on a closed client. `cancelPendingRetries(client)` does the same for queries already issued while leaving the client open: it aborts the current controller and installs a fresh one for later queries.
 
 ### Transition Table
 
@@ -88,7 +88,7 @@ This document catalogs every explicit and implicit state machine in `turso-intro
 | `Attempting(k)` | `fn()` resolves | `Succeeded(value)` | Terminal |
 | `Attempting(k)` | `fn()` rejects & `shouldRetry(err) === false` | `NonRetryableFailed(err)` | Immediate rethrow, 0 backoff (fixed B1) |
 | `Attempting(k)` | `fn()` rejects & retryable & `k < retries` | `WaitingBackoff(k, delayMs)` | Cancellable sleep |
-| `WaitingBackoff(k, delayMs)` | `signal` aborts (`client.close()`) | `Aborted` | Clears timer immediately (fixed B2) |
+| `WaitingBackoff(k, delayMs)` | `signal` aborts (`client.close()` or `cancelPendingRetries(client)`) | `Aborted` | Clears timer immediately (fixed B2) |
 | `WaitingBackoff(k, delayMs)` | Timer fires | `Attempting(k + 1)` | Next attempt |
 | `Attempting(k)` | `fn()` rejects & `k >= retries` | `Exhausted(lastError)` | Throws `RetryError` |
 
@@ -112,7 +112,7 @@ This document catalogs every explicit and implicit state machine in `turso-intro
 
 - **I3.1**: System objects (`sqlite_*`, `_litestream_*`, `_cf_*`) and triggers on them are excluded unless `includeSystem: true`.
 - **I3.2**: Views and `INSTEAD OF` triggers on views are exempt from `--tables` allow-lists, but obey `--exclude-tables` and system filtering.
-- **I3.3**: Falling back from `BatchIntrospect` to `PragmaFallback` happens immediately on PRAGMA TVF unavailability without retrying a permanent incompatibility or leaving background queries running (enforced by `isRetryableDbError` in SM2).
+- **I3.3**: Falling back from `BatchIntrospect` to `PragmaFallback` happens immediately on PRAGMA TVF unavailability without retrying a permanent incompatibility (enforced by `isRetryableDbError` in SM2). Before the fallback starts, `cancelPendingRetries(client)` aborts the retry loops of sibling batch queries, so none of them issues a further attempt; a sibling request already on the wire cannot be recalled and is left to settle unobserved.
 
 ### Transition Table
 
@@ -123,7 +123,7 @@ This document catalogs every explicit and implicit state machine in `turso-intro
 | `IndexAndFilter` | `tableNames.length > 0` | `BatchIntrospect` | 4 concurrent `client.execute` calls |
 | `BatchIntrospect` | All 4 resolve | `Assembled` | Groups rows by table/index |
 | `BatchIntrospect` | Any rejects | `FallbackDecision` | PRAGMA TVF errors are non-retryable (fixed B1, B2) |
-| `FallbackDecision` | `isPragmaTableValuedFunctionUnavailable(err)` | `PragmaFallback` | Runs chunked `PRAGMA` calls |
+| `FallbackDecision` | `isPragmaTableValuedFunctionUnavailable(err)` | `PragmaFallback` | Calls `cancelPendingRetries(client)`, then runs chunked `PRAGMA` calls |
 | `FallbackDecision` | Other error | `Failed` | Rethrows error |
 | `PragmaFallback` | All chunks resolve | `Assembled` | Returns `Table[]` |
 

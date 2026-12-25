@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+	cancelPendingRetries,
 	createDbClient,
 	extractTursoDatabaseName,
 	isRetryableDbError,
@@ -63,6 +64,11 @@ describe("isRetryableDbError (B1)", () => {
 		).toBe(false);
 		expect(isRetryableDbError(new Error("file is not a database"))).toBe(false);
 		expect(isRetryableDbError(new CliError("bad args", 2))).toBe(false);
+		for (const code of ["SQLITE_TOOBIG", "SQLITE_RANGE", "SQLITE_MISMATCH"]) {
+			expect(
+				isRetryableDbError(Object.assign(new Error("failed"), { code })),
+			).toBe(false);
+		}
 	});
 
 	test("treats transient network, 429, and 5xx errors as retryable", () => {
@@ -237,5 +243,31 @@ describe("client proxy close & permanent error handling (B1, B2)", () => {
 
 		await expect(pending).rejects.toThrow("Client is closed");
 		expect(Date.now() - start).toBeLessThan(2000);
+	});
+
+	test("cancelPendingRetries() stops retries of issued queries but keeps the client usable (B2)", async () => {
+		const client = await createDbClient({
+			database: "http://127.0.0.1:9",
+			token: "db-token",
+			retries: 5,
+			retryDelayMs: 5000,
+		});
+
+		try {
+			const start = Date.now();
+			const abandoned = client.execute("SELECT 1");
+			setTimeout(() => cancelPendingRetries(client), 100);
+
+			await expect(abandoned).rejects.toThrow("Query cancelled");
+			expect(Date.now() - start).toBeLessThan(2000);
+
+			// A query issued after the cancel is not pre-aborted: it reaches the
+			// network and enters its own backoff, which only close() ends.
+			const next = client.execute("SELECT 1");
+			setTimeout(() => client.close(), 100);
+			await expect(next).rejects.toThrow("Client is closed");
+		} finally {
+			client.close();
+		}
 	});
 });

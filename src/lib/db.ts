@@ -116,9 +116,29 @@ const NON_RETRYABLE_DB_ERROR_CODES = new Set([
 	"SQLITE_READONLY",
 	"SQLITE_CORRUPT",
 	"SQLITE_CANTOPEN",
+	"SQLITE_TOOBIG",
+	"SQLITE_RANGE",
+	"SQLITE_MISMATCH",
 	"URL_INVALID",
 	"URL_SCHEME_NOT_SUPPORTED",
 ]);
+
+const cancelPendingRetriesKey = Symbol.for(
+	"turso-introspect.cancelPendingRetries",
+);
+
+/**
+ * Stops retries of queries already issued on a client from `createDbClient`,
+ * leaving the client usable for new queries. Use it before abandoning a group
+ * of concurrent queries (e.g. after one of a `Promise.all` rejects) so the
+ * siblings do not keep retrying in the background. No-op for other clients.
+ */
+export function cancelPendingRetries(client: Client): void {
+	const cancel = (client as { [cancelPendingRetriesKey]?: unknown })[
+		cancelPendingRetriesKey
+	];
+	if (typeof cancel === "function") cancel();
+}
 
 export function isRetryableDbError(error: unknown): boolean {
 	if (error instanceof CliError) {
@@ -343,18 +363,29 @@ export async function createDbClient(
 		url,
 		authToken,
 	});
-	const abortController = new AbortController();
+	let abortController = new AbortController();
+	let closed = false;
 
 	// Use Proxy to automatically retry transient execute and batch failures,
-	// and abort any in-flight retry backoffs when client.close() is called.
+	// and abort any in-flight retry backoffs on client.close() or cancelPendingRetries().
 	return new Proxy(client, {
 		get(target, prop, receiver) {
 			if (prop === "close") {
 				return () => {
+					closed = true;
 					if (!abortController.signal.aborted) {
 						abortController.abort(new Error("Client is closed"));
 					}
 					return target.close();
+				};
+			}
+
+			if (prop === cancelPendingRetriesKey) {
+				return () => {
+					if (closed) return;
+					// Queries already issued hold the old signal; new ones get a fresh one.
+					abortController.abort(new Error("Query cancelled"));
+					abortController = new AbortController();
 				};
 			}
 
