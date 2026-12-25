@@ -196,12 +196,16 @@ export function extractTursoDatabaseName(
 		);
 	}
 
-	const suffix = `-${org}.turso.io`;
+	// Hostnames are `<db>-<org>.turso.io`, optionally with region labels in
+	// between (`<db>-<org>.aws-us-east-1.turso.io`), so match on the first label.
+	const [firstLabel = ""] = parsed.hostname.split(".");
+	const orgSuffix = `-${org}`;
 	if (
-		parsed.hostname.endsWith(suffix) &&
-		parsed.hostname.length > suffix.length
+		parsed.hostname.endsWith(".turso.io") &&
+		firstLabel.endsWith(orgSuffix) &&
+		firstLabel.length > orgSuffix.length
 	) {
-		return parsed.hostname.slice(0, -suffix.length);
+		return firstLabel.slice(0, -orgSuffix.length);
 	}
 
 	throw invalidArgsError(

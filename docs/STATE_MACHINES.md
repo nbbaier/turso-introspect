@@ -244,7 +244,7 @@ No confirmed invalid states found in SM5.
 
 - **B2 — Dangling background retry loops after `Promise.all` rejection or `client.close()`**
   - **Evidence**: Previously `src/lib/retry.ts` had no `AbortSignal` and `src/lib/db.ts` did not cancel pending retries on `client.close()`, allowing sibling queries from `Promise.all` to wake up and invoke `execute` on a closed `Client`.
-  - **Status**: Fixed (`src/lib/retry.ts`, `src/lib/db.ts`; tests in `src/lib/retry.test.ts`).
+  - **Status**: Fixed (`src/lib/retry.ts`, `src/lib/db.ts`; tests in `src/lib/retry.test.ts`, `src/lib/db.test.ts`).
 
 - **B3 — `withRetry` executes 0 attempts on `retries: NaN` and misreports fractional retries**
   - **Evidence**: Previously `Math.max(0, NaN)` yielded `NaN`, skipping the loop (`attempt <= NaN` is `false`) and throwing `"Operation failed after NaN attempts: undefined"`.
@@ -292,7 +292,7 @@ No confirmed invalid states found in SM5.
 
 - **B13 — `diff` subcommand options shadowed by root `program` options**
   - **Evidence**: Previously `src/index.ts` defined `--org`, `--token`, `--retries`, `--retry-delay`, `-q/--quiet`, and `-v/--verbose` on both root `program` and `diff` without `enablePositionalOptions()`, causing Commander to bind flags passed after `diff` onto the root program instead of `diff`'s `options` object.
-  - **Status**: Fixed (`src/index.ts`; verified by `diff -q` regression test in `src/commands/diff.test.ts`).
+  - **Status**: Fixed (`src/index.ts`; regression test in `src/cli.test.ts`).
 
 ---
 

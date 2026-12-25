@@ -92,9 +92,27 @@ describe("extractTursoDatabaseName (B5)", () => {
 		).toBe("mydb");
 	});
 
+	test("extracts database name from Turso URLs with a region segment", () => {
+		expect(
+			extractTursoDatabaseName(
+				"libsql://my-app-db-myorg.aws-us-east-1.turso.io",
+				"myorg",
+			),
+		).toBe("my-app-db");
+	});
+
 	test("rejects non-Turso URLs when org cannot be matched", () => {
 		expect(() =>
 			extractTursoDatabaseName("https://db.example.com", "myorg"),
+		).toThrow(CliError);
+		expect(() =>
+			extractTursoDatabaseName("https://mydb-myorg.example.com", "myorg"),
+		).toThrow(CliError);
+		expect(() =>
+			extractTursoDatabaseName("libsql://mydb-other.turso.io", "myorg"),
+		).toThrow(CliError);
+		expect(() =>
+			extractTursoDatabaseName("libsql://-myorg.turso.io", "myorg"),
 		).toThrow(CliError);
 	});
 });
@@ -202,5 +220,22 @@ describe("client proxy close & permanent error handling (B1, B2)", () => {
 		} finally {
 			client.close();
 		}
+	});
+
+	test("close() aborts a pending retry backoff and stops further attempts (B2)", async () => {
+		// Nothing listens on the discard port, so every attempt fails with a retryable network error.
+		const client = await createDbClient({
+			database: "http://127.0.0.1:9",
+			token: "db-token",
+			retries: 5,
+			retryDelayMs: 5000,
+		});
+
+		const start = Date.now();
+		const pending = client.execute("SELECT 1");
+		setTimeout(() => client.close(), 100);
+
+		await expect(pending).rejects.toThrow("Client is closed");
+		expect(Date.now() - start).toBeLessThan(2000);
 	});
 });

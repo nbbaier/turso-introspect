@@ -129,3 +129,23 @@ describe("CLI argument validation & exit codes (B6, B10, B11)", () => {
 		expect(stderr).toContain("--org");
 	});
 });
+
+describe("diff subcommand option parsing (B13)", () => {
+	test("options after diff's positionals bind to diff, not the root command", async () => {
+		const schemaPath = path.join(dir, "other.sql");
+		await fs.writeFile(schemaPath, "CREATE TABLE other (id INTEGER);");
+
+		const verbose = await runCli("diff", dbPath, schemaPath, "-v");
+		expect(verbose.stderr).toContain("Reading schema from file");
+
+		const badRetries = await runCli(
+			"diff",
+			dbPath,
+			schemaPath,
+			"--retries",
+			"2.5",
+		);
+		expect(badRetries.exitCode).toBe(2);
+		expect(badRetries.stderr).toContain("Invalid --retries");
+	});
+});
