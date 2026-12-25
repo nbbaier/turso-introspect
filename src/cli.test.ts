@@ -60,7 +60,6 @@ describe("CLI stdout/stderr stream separation", () => {
 		expect(stdout).toContain("CREATE TABLE t");
 	});
 });
-
 describe("-o - writes to stdout", () => {
 	test("writes the schema to stdout and creates no '-' file", async () => {
 		const workDir = await fs.mkdtemp(
@@ -98,5 +97,35 @@ describe("-o - writes to stdout", () => {
 		} finally {
 			await fs.rm(workDir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("CLI argument validation & exit codes (B6, B10, B11)", () => {
+	test("rejects non-integer --retries and --retry-delay with exit code 2 (B10)", async () => {
+		for (const badArgs of [
+			[dbPath, "--retries", "2.5"],
+			[dbPath, "--retries", "3abc"],
+			[dbPath, "--retry-delay", "500ms"],
+		]) {
+			const { exitCode, stderr } = await runCli(...badArgs);
+			expect(exitCode).toBe(2);
+			expect(stderr).toContain("Invalid --");
+		}
+	});
+
+	test("rejects empty --tables and --exclude-tables with exit code 2 (B11)", async () => {
+		const tablesRes = await runCli(dbPath, "--tables", "");
+		expect(tablesRes.exitCode).toBe(2);
+		expect(tablesRes.stderr).toContain("Invalid --tables");
+
+		const excludeRes = await runCli(dbPath, "--exclude-tables", "");
+		expect(excludeRes.exitCode).toBe(2);
+		expect(excludeRes.stderr).toContain("Invalid --exclude-tables");
+	});
+
+	test("exits with code 2 when --org is missing for a bare database name (B6)", async () => {
+		const { exitCode, stderr } = await runCli("mydb");
+		expect(exitCode).toBe(2);
+		expect(stderr).toContain("--org");
 	});
 });

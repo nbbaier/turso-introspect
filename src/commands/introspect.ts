@@ -98,7 +98,7 @@ export async function introspect(
 
 	if (
 		options.retries !== undefined &&
-		(!Number.isFinite(options.retries) || options.retries < 0)
+		(!Number.isInteger(options.retries) || options.retries < 0)
 	) {
 		throw invalidArgsError(
 			`Invalid --retries: "${options.retries}". Use a non-negative integer.`,
@@ -106,7 +106,7 @@ export async function introspect(
 	}
 	if (
 		options.retryDelay !== undefined &&
-		(!Number.isFinite(options.retryDelay) || options.retryDelay < 0)
+		(!Number.isInteger(options.retryDelay) || options.retryDelay < 0)
 	) {
 		throw invalidArgsError(
 			`Invalid --retry-delay: "${options.retryDelay}". Use a non-negative integer (milliseconds).`,
@@ -116,13 +116,16 @@ export async function introspect(
 	const tables = parseTableList(options.tables);
 	const excludeTables = parseTableList(options.excludeTables);
 
-	if (options.tables && (!tables || tables.length === 0)) {
+	if (options.tables !== undefined && (!tables || tables.length === 0)) {
 		throw invalidArgsError(
 			"Invalid --tables: expected a comma-separated list of table names.",
 		);
 	}
 
-	if (options.excludeTables && (!excludeTables || excludeTables.length === 0)) {
+	if (
+		options.excludeTables !== undefined &&
+		(!excludeTables || excludeTables.length === 0)
+	) {
 		throw invalidArgsError(
 			"Invalid --exclude-tables: expected a comma-separated list of table names.",
 		);

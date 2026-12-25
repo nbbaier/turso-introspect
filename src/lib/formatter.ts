@@ -73,38 +73,39 @@ export function formatSql(
 }
 
 function sortTablesTopologically(tables: Table[]): Table[] {
-	const tableMap = new Map(tables.map((t) => [t.name, t]));
+	const tableMap = new Map(tables.map((t) => [t.name.toLowerCase(), t]));
 	const visited = new Set<string>();
 	const visiting = new Set<string>(); // for cycle detection
 	const sorted: Table[] = [];
 
-	function visit(tableName: string) {
-		if (visited.has(tableName)) return;
-		if (visiting.has(tableName)) {
+	function visit(tableKey: string) {
+		if (visited.has(tableKey)) return;
+		if (visiting.has(tableKey)) {
 			// Cycle detected. We just break the cycle here and proceed.
 			// In a real circular dependency, SQLite allows it if we defer FK checks, but for creation order, we just have to pick one.
 			return;
 		}
 
-		visiting.add(tableName);
+		visiting.add(tableKey);
 
-		const table = tableMap.get(tableName);
+		const table = tableMap.get(tableKey);
 		if (table) {
 			for (const fk of table.foreignKeys) {
-				// Dependency: 'table' depends on 'fk.table'
-				if (fk.table !== tableName && tableMap.has(fk.table)) {
-					visit(fk.table);
+				// Dependency: 'table' depends on 'fk.table' (SQLite table names are ASCII case-insensitive)
+				const depKey = fk.table.toLowerCase();
+				if (depKey !== tableKey && tableMap.has(depKey)) {
+					visit(depKey);
 				}
 			}
 		}
 
-		visiting.delete(tableName);
-		visited.add(tableName);
+		visiting.delete(tableKey);
+		visited.add(tableKey);
 		if (table) sorted.push(table);
 	}
 
 	for (const table of tables) {
-		visit(table.name);
+		visit(table.name.toLowerCase());
 	}
 
 	return sorted;

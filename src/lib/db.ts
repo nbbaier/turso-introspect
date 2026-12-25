@@ -6,8 +6,8 @@ import {
 	type Client,
 	createClient as createLibsqlClient,
 } from "@libsql/client";
-import { CliError, notFoundError } from "./errors.js";
-import { withRetry } from "./retry.js";
+import { CliError, invalidArgsError, notFoundError } from "./errors.js";
+import { type RetryOptions, withRetry } from "./retry.js";
 
 export interface ConnectionConfig {
 	database: string;
@@ -28,7 +28,7 @@ export function resolveDatabaseUrl(database: string, org?: string): string {
 	}
 
 	if (!org) {
-		throw new Error(
+		throw invalidArgsError(
 			"Organization name is required when using a database name (use --org)",
 		);
 	}
@@ -57,7 +57,7 @@ function looksLikeLocalDatabasePath(input: string): boolean {
 	);
 }
 
-function expandHome(input: string): string {
+export function expandHome(input: string): string {
 	if (input === "~") return homedir();
 	if (input.startsWith("~/")) return join(homedir(), input.slice(2));
 	return input;
@@ -106,55 +106,201 @@ function isPlatformToken(token: string): boolean {
 	}
 }
 
+const NON_RETRYABLE_DB_ERROR_CODES = new Set([
+	"CLIENT_CLOSED",
+	"SQLITE_ERROR",
+	"SQLITE_NOTADB",
+	"SQLITE_AUTH",
+	"SQLITE_CONSTRAINT",
+	"SQLITE_MISUSE",
+	"SQLITE_READONLY",
+	"SQLITE_CORRUPT",
+	"SQLITE_CANTOPEN",
+	"URL_INVALID",
+	"URL_SCHEME_NOT_SUPPORTED",
+]);
+
+export function isRetryableDbError(error: unknown): boolean {
+	if (error instanceof CliError) {
+		return false;
+	}
+
+	if (error && typeof error === "object" && "code" in error) {
+		const code = String(error.code);
+		if (NON_RETRYABLE_DB_ERROR_CODES.has(code)) {
+			return false;
+		}
+	}
+
+	const message =
+		error && typeof error === "object" && "message" in error
+			? String(error.message)
+			: String(error);
+
+	if (
+		/pragma_(?:table_info|foreign_key_list|index_list|index_info)/i.test(
+			message,
+		) &&
+		/(?:no such|not found|unavailable|unsupported|not supported)/i.test(message)
+	) {
+		return false;
+	}
+
+	if (
+		/client is closed|CLIENT_CLOSED|no such (?:table|column|function|module)|syntax error|file is not a database/i.test(
+			message,
+		)
+	) {
+		return false;
+	}
+
+	const httpStatusMatch = message.match(/HTTP status (\d{3})/);
+	if (httpStatusMatch) {
+		const status = Number(httpStatusMatch[1]);
+		if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+class TokenExchangeError extends Error {
+	constructor(
+		message: string,
+		public status: number,
+	) {
+		super(message);
+		this.name = "TokenExchangeError";
+	}
+}
+
+export function extractTursoDatabaseName(
+	database: string,
+	org: string,
+): string {
+	if (
+		!database.startsWith("libsql://") &&
+		!database.startsWith("http://") &&
+		!database.startsWith("https://")
+	) {
+		return database;
+	}
+
+	let parsed: URL;
+	try {
+		parsed = new URL(database);
+	} catch {
+		throw invalidArgsError(
+			`Cannot infer Turso database name from URL "${database}" for organization "${org}".`,
+		);
+	}
+
+	const suffix = `-${org}.turso.io`;
+	if (
+		parsed.hostname.endsWith(suffix) &&
+		parsed.hostname.length > suffix.length
+	) {
+		return parsed.hostname.slice(0, -suffix.length);
+	}
+
+	throw invalidArgsError(
+		`Cannot infer Turso database name from URL "${database}" for organization "${org}". Pass the database name with --org or use a database token.`,
+	);
+}
+
 async function createDatabaseToken(
 	platformToken: string,
 	org: string,
 	database: string,
+	retryOptions: Pick<RetryOptions, "retries" | "baseDelayMs">,
 ): Promise<string> {
-	const url = `https://api.turso.tech/v1/organizations/${org}/databases/${database}/auth/tokens`;
-	const response = await fetch(url, {
-		method: "POST",
-		headers: {
-			Authorization: `Bearer ${platformToken}`,
-			"Content-Type": "application/json",
+	const url = `https://api.turso.tech/v1/organizations/${encodeURIComponent(org)}/databases/${encodeURIComponent(database)}/auth/tokens`;
+	return withRetry(
+		async () => {
+			const response = await fetch(url, {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${platformToken}`,
+					"Content-Type": "application/json",
+				},
+			});
+
+			if (!response.ok) {
+				const text = await response.text();
+				throw new TokenExchangeError(
+					`Failed to create database token: ${response.status} ${text}`,
+					response.status,
+				);
+			}
+
+			const data = (await response.json()) as { jwt: string };
+			return data.jwt;
 		},
-	});
-
-	if (!response.ok) {
-		const text = await response.text();
-		throw new Error(
-			`Failed to create database token: ${response.status} ${text}`,
-		);
-	}
-
-	const data = (await response.json()) as { jwt: string };
-	return data.jwt;
+		{
+			...retryOptions,
+			shouldRetry: (error) => {
+				if (error instanceof TokenExchangeError) {
+					return (
+						error.status === 408 || error.status === 429 || error.status >= 500
+					);
+				}
+				return true;
+			},
+		},
+	);
 }
 
 async function getAuthToken(
 	database: string,
 	org: string | undefined,
-	tokenFlag?: string,
+	tokenFlag: string | undefined,
+	retryOptions: Pick<RetryOptions, "retries" | "baseDelayMs">,
 ): Promise<string | undefined> {
 	// Priority: explicit flag > env var > platform token (converted to db token)
 	if (tokenFlag) {
-		if (isPlatformToken(tokenFlag) && org) {
-			return createDatabaseToken(tokenFlag, org, database);
+		if (isPlatformToken(tokenFlag)) {
+			if (!org) {
+				throw invalidArgsError(
+					"Organization name (--org) is required when using a platform token.",
+				);
+			}
+			return createDatabaseToken(
+				tokenFlag,
+				org,
+				extractTursoDatabaseName(database, org),
+				retryOptions,
+			);
 		}
 		return tokenFlag;
 	}
 
 	if (process.env.TURSO_AUTH_TOKEN) {
 		const envToken = process.env.TURSO_AUTH_TOKEN;
-		if (isPlatformToken(envToken) && org) {
-			return createDatabaseToken(envToken, org, database);
+		if (isPlatformToken(envToken)) {
+			if (!org) {
+				throw invalidArgsError(
+					"Organization name (--org) is required when using a platform token.",
+				);
+			}
+			return createDatabaseToken(
+				envToken,
+				org,
+				extractTursoDatabaseName(database, org),
+				retryOptions,
+			);
 		}
 		return envToken;
 	}
 
 	const platformToken = await getTursoPlatformToken();
 	if (platformToken && org) {
-		return createDatabaseToken(platformToken, org, database);
+		return createDatabaseToken(
+			platformToken,
+			org,
+			extractTursoDatabaseName(database, org),
+			retryOptions,
+		);
 	}
 
 	return undefined;
@@ -181,23 +327,43 @@ export async function createDbClient(
 	}
 
 	if (!url.startsWith("file:")) {
-		authToken = await getAuthToken(config.database, config.org, config.token);
+		authToken = await getAuthToken(
+			config.database,
+			config.org,
+			config.token,
+			retryOptions,
+		);
 	}
 
 	const client = createLibsqlClient({
 		url,
 		authToken,
 	});
+	const abortController = new AbortController();
 
-	// Use Proxy to automatically retry execute and batch methods
+	// Use Proxy to automatically retry transient execute and batch failures,
+	// and abort any in-flight retry backoffs when client.close() is called.
 	return new Proxy(client, {
 		get(target, prop, receiver) {
+			if (prop === "close") {
+				return () => {
+					if (!abortController.signal.aborted) {
+						abortController.abort(new Error("Client is closed"));
+					}
+					return target.close();
+				};
+			}
+
 			if (prop === "execute" || prop === "batch") {
 				const originalMethod = Reflect.get(target, prop, receiver) as (
 					...args: unknown[]
 				) => Promise<unknown>;
 				return (...args: unknown[]) =>
-					withRetry(() => originalMethod.apply(target, args), retryOptions);
+					withRetry(() => originalMethod.apply(target, args), {
+						...retryOptions,
+						shouldRetry: isRetryableDbError,
+						signal: abortController.signal,
+					});
 			}
 
 			const value = Reflect.get(target, prop, receiver);

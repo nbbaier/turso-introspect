@@ -57,6 +57,26 @@ describe("formatSql", () => {
 		expect(parentIdx).toBeLessThan(childIdx);
 	});
 
+	test("orders tables topologically even when FK target casing differs from table name (B12)", () => {
+		const child = makeTable({
+			name: "a_posts",
+			sql: "CREATE TABLE a_posts (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id))",
+			foreignKeys: [makeFk("users")],
+		});
+		const parent = makeTable({
+			name: "Users",
+			sql: "CREATE TABLE Users (id INTEGER PRIMARY KEY)",
+		});
+
+		const output = formatSql(makeSchema([child, parent]));
+
+		const parentIdx = output.indexOf("CREATE TABLE Users");
+		const childIdx = output.indexOf("CREATE TABLE a_posts");
+		expect(parentIdx).toBeGreaterThanOrEqual(0);
+		expect(childIdx).toBeGreaterThanOrEqual(0);
+		expect(parentIdx).toBeLessThan(childIdx);
+	});
+
 	test("tolerates circular foreign key dependencies", () => {
 		const a = makeTable({
 			name: "a",

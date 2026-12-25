@@ -6,10 +6,19 @@ import { handleError } from "./lib/errors.js";
 
 const program = new Command();
 
+function parseNonNegativeIntOption(value: string): number {
+	const trimmed = value.trim();
+	if (!/^\d+$/.test(trimmed)) {
+		return Number.NaN;
+	}
+	return Number(trimmed);
+}
+
 program
 	.name("turso-introspect")
 	.description("Introspect the database schema of a Turso/libsql database")
 	.version(pkg.version)
+	.enablePositionalOptions()
 	.argument(
 		"[database]",
 		"Database URL (libsql://...), name, or local SQLite file path",
@@ -40,13 +49,13 @@ program
 	.option(
 		"--retries <number>",
 		"Retry failed connections N times",
-		(value) => Number.parseInt(value, 10),
+		parseNonNegativeIntOption,
 		3,
 	)
 	.option(
 		"--retry-delay <ms>",
 		"Base retry delay in milliseconds",
-		(value) => Number.parseInt(value, 10),
+		parseNonNegativeIntOption,
 		500,
 	)
 	.option("-q, --quiet", "Suppress warnings and informational output")
@@ -74,13 +83,13 @@ program
 	.option(
 		"--retries <number>",
 		"Retry failed connections N times",
-		(value) => Number.parseInt(value, 10),
+		parseNonNegativeIntOption,
 		3,
 	)
 	.option(
 		"--retry-delay <ms>",
 		"Base retry delay in milliseconds",
-		(value) => Number.parseInt(value, 10),
+		parseNonNegativeIntOption,
 		500,
 	)
 	.option("-q, --quiet", "Suppress warnings and informational output")
