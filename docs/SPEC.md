@@ -40,6 +40,7 @@ The CLI supports two authentication methods:
    ```
 
 2. **Command-line flag**:
+
    ```bash
    turso-introspect mydb --org myorg --token "your-token"
    ```

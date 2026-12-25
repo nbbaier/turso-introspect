@@ -6,15 +6,15 @@ This document catalogs every explicit and implicit state machine in `turso-intro
 
 ## Inventory
 
-| ID | State Machine | Kind | Primary Files |
-| --- | --- | --- | --- |
-| SM1 | Database Connection & Auth Token Resolution | Implicit | `src/lib/db.ts` |
-| SM2 | Retry & Exponential Backoff Loop | Explicit | `src/lib/retry.ts`, `src/lib/db.ts` |
-| SM3 | Schema Introspection & PRAGMA Fallback Pipeline | Explicit / Implicit | `src/lib/schema.ts` |
-| SM4 | Topological Sort & SQL Emission | Explicit | `src/lib/formatter.ts` |
-| SM5 | TypeScript Interface Name Allocation | Implicit | `src/lib/formatter-ts.ts` |
-| SM6 | Diff Source Classification & Concurrent Fetch | Implicit | `src/commands/diff.ts` |
-| SM7 | CLI Command Lifecycle & Argument Validation | Implicit | `src/index.ts`, `src/commands/introspect.ts`, `src/commands/diff.ts`, `src/lib/errors.ts` |
+| ID  | State Machine                                   | Kind                | Primary Files                                                                             |
+| --- | ----------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
+| SM1 | Database Connection & Auth Token Resolution     | Implicit            | `src/lib/db.ts`                                                                           |
+| SM2 | Retry & Exponential Backoff Loop                | Explicit            | `src/lib/retry.ts`, `src/lib/db.ts`                                                       |
+| SM3 | Schema Introspection & PRAGMA Fallback Pipeline | Explicit / Implicit | `src/lib/schema.ts`                                                                       |
+| SM4 | Topological Sort & SQL Emission                 | Explicit            | `src/lib/formatter.ts`                                                                    |
+| SM5 | TypeScript Interface Name Allocation            | Implicit            | `src/lib/formatter-ts.ts`                                                                 |
+| SM6 | Diff Source Classification & Concurrent Fetch   | Implicit            | `src/commands/diff.ts`                                                                    |
+| SM7 | CLI Command Lifecycle & Argument Validation     | Implicit            | `src/index.ts`, `src/commands/introspect.ts`, `src/commands/diff.ts`, `src/lib/errors.ts` |
 
 ---
 
@@ -42,20 +42,20 @@ This document catalogs every explicit and implicit state machine in `turso-intro
 
 ### Transition Table
 
-| From | Event / Guard | To | Notes |
-| --- | --- | --- | --- |
-| `InputReceived` | `looksLikeLocalDatabasePath(database) === true` | `LocalPathCheck` | Expands `~`, resolves path |
-| `LocalPathCheck` | `fs.stat` succeeds & `isFile()` | `LocalFileValidated` | `url = file://...` |
-| `LocalPathCheck` | `fs.stat` fails or not a file | `Failed(exit 3)` | `notFoundError` |
-| `InputReceived` | `looksLikeLocalDatabasePath(database) === false` | `UrlResolved` | Calls `resolveDatabaseUrl` |
-| `UrlResolved` | Bare name & `!org` | `Failed(exit 2)` | `invalidArgsError` (fixed B6) |
-| `LocalFileValidated` / `UrlResolved` | `url.startsWith("file:")` | `ClientReady` | `authToken = undefined` |
-| `UrlResolved` | `!url.startsWith("file:")` | `AuthResolved` | Runs `getAuthToken` |
-| `AuthResolved` | `tokenFlag` / `TURSO_AUTH_TOKEN` is `RS256` & `org` present | `ClientReady` | Exchanges via `createDatabaseToken` with `extractTursoDatabaseName` + `withRetry` (fixed B5, B6) |
-| `AuthResolved` | `tokenFlag` / `TURSO_AUTH_TOKEN` is `RS256` & `!org` | `Failed(exit 2)` | `invalidArgsError` (fixed B4) |
-| `AuthResolved` | Non-`RS256` token or CLI settings token | `ClientReady` | Direct DB token or exchanged CLI token |
-| `AuthResolved` | `createDatabaseToken` 4xx error | `Failed(exit 1)` | Fails immediately without retry (fixed B6) |
-| `AuthResolved` | `createDatabaseToken` 5xx/429/network error | Retry -> `ClientReady` or `Failed(exit 1)` | Retried via `withRetry` (fixed B6) |
+| From                                 | Event / Guard                                               | To                                         | Notes                                                                                            |
+| ------------------------------------ | ----------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `InputReceived`                      | `looksLikeLocalDatabasePath(database) === true`             | `LocalPathCheck`                           | Expands `~`, resolves path                                                                       |
+| `LocalPathCheck`                     | `fs.stat` succeeds & `isFile()`                             | `LocalFileValidated`                       | `url = file://...`                                                                               |
+| `LocalPathCheck`                     | `fs.stat` fails or not a file                               | `Failed(exit 3)`                           | `notFoundError`                                                                                  |
+| `InputReceived`                      | `looksLikeLocalDatabasePath(database) === false`            | `UrlResolved`                              | Calls `resolveDatabaseUrl`                                                                       |
+| `UrlResolved`                        | Bare name & `!org`                                          | `Failed(exit 2)`                           | `invalidArgsError` (fixed B6)                                                                    |
+| `LocalFileValidated` / `UrlResolved` | `url.startsWith("file:")`                                   | `ClientReady`                              | `authToken = undefined`                                                                          |
+| `UrlResolved`                        | `!url.startsWith("file:")`                                  | `AuthResolved`                             | Runs `getAuthToken`                                                                              |
+| `AuthResolved`                       | `tokenFlag` / `TURSO_AUTH_TOKEN` is `RS256` & `org` present | `ClientReady`                              | Exchanges via `createDatabaseToken` with `extractTursoDatabaseName` + `withRetry` (fixed B5, B6) |
+| `AuthResolved`                       | `tokenFlag` / `TURSO_AUTH_TOKEN` is `RS256` & `!org`        | `Failed(exit 2)`                           | `invalidArgsError` (fixed B4)                                                                    |
+| `AuthResolved`                       | Non-`RS256` token or CLI settings token                     | `ClientReady`                              | Direct DB token or exchanged CLI token                                                           |
+| `AuthResolved`                       | `createDatabaseToken` 4xx error                             | `Failed(exit 1)`                           | Fails immediately without retry (fixed B6)                                                       |
+| `AuthResolved`                       | `createDatabaseToken` 5xx/429/network error                 | Retry -> `ClientReady` or `Failed(exit 1)` | Retried via `withRetry` (fixed B6)                                                               |
 
 ---
 
@@ -81,16 +81,16 @@ This document catalogs every explicit and implicit state machine in `turso-intro
 
 ### Transition Table
 
-| From | Event / Guard | To | Notes |
-| --- | --- | --- | --- |
-| `Idle` | Start (`retries` normalized to int >= 0) | `Attempting(0)` | `NaN` -> `0`, `1.5` -> `1` (fixed B3) |
-| `Attempting(k)` | `signal?.aborted` | `Aborted` | Prevents post-close calls (fixed B2) |
-| `Attempting(k)` | `fn()` resolves | `Succeeded(value)` | Terminal |
-| `Attempting(k)` | `fn()` rejects & `shouldRetry(err) === false` | `NonRetryableFailed(err)` | Immediate rethrow, 0 backoff (fixed B1) |
-| `Attempting(k)` | `fn()` rejects & retryable & `k < retries` | `WaitingBackoff(k, delayMs)` | Cancellable sleep |
-| `WaitingBackoff(k, delayMs)` | `signal` aborts (`client.close()` or `cancelPendingRetries(client)`) | `Aborted` | Clears timer immediately (fixed B2) |
-| `WaitingBackoff(k, delayMs)` | Timer fires | `Attempting(k + 1)` | Next attempt |
-| `Attempting(k)` | `fn()` rejects & `k >= retries` | `Exhausted(lastError)` | Throws `RetryError` |
+| From                         | Event / Guard                                                        | To                           | Notes                                   |
+| ---------------------------- | -------------------------------------------------------------------- | ---------------------------- | --------------------------------------- |
+| `Idle`                       | Start (`retries` normalized to int >= 0)                             | `Attempting(0)`              | `NaN` -> `0`, `1.5` -> `1` (fixed B3)   |
+| `Attempting(k)`              | `signal?.aborted`                                                    | `Aborted`                    | Prevents post-close calls (fixed B2)    |
+| `Attempting(k)`              | `fn()` resolves                                                      | `Succeeded(value)`           | Terminal                                |
+| `Attempting(k)`              | `fn()` rejects & `shouldRetry(err) === false`                        | `NonRetryableFailed(err)`    | Immediate rethrow, 0 backoff (fixed B1) |
+| `Attempting(k)`              | `fn()` rejects & retryable & `k < retries`                           | `WaitingBackoff(k, delayMs)` | Cancellable sleep                       |
+| `WaitingBackoff(k, delayMs)` | `signal` aborts (`client.close()` or `cancelPendingRetries(client)`) | `Aborted`                    | Clears timer immediately (fixed B2)     |
+| `WaitingBackoff(k, delayMs)` | Timer fires                                                          | `Attempting(k + 1)`          | Next attempt                            |
+| `Attempting(k)`              | `fn()` rejects & `k >= retries`                                      | `Exhausted(lastError)`       | Throws `RetryError`                     |
 
 ---
 
@@ -116,16 +116,16 @@ This document catalogs every explicit and implicit state machine in `turso-intro
 
 ### Transition Table
 
-| From | Event / Guard | To | Notes |
-| --- | --- | --- | --- |
-| `QueryMaster` | Rows returned | `IndexAndFilter` | Two linear passes |
-| `IndexAndFilter` | `tableNames.length === 0` | `Assembled` | Skips PRAGMA queries |
-| `IndexAndFilter` | `tableNames.length > 0` | `BatchIntrospect` | 4 concurrent `client.execute` calls |
-| `BatchIntrospect` | All 4 resolve | `Assembled` | Groups rows by table/index |
-| `BatchIntrospect` | Any rejects | `FallbackDecision` | PRAGMA TVF errors are non-retryable (fixed B1, B2) |
-| `FallbackDecision` | `isPragmaTableValuedFunctionUnavailable(err)` | `PragmaFallback` | Calls `cancelPendingRetries(client)`, then runs chunked `PRAGMA` calls |
-| `FallbackDecision` | Other error | `Failed` | Rethrows error |
-| `PragmaFallback` | All chunks resolve | `Assembled` | Returns `Table[]` |
+| From               | Event / Guard                                 | To                 | Notes                                                                  |
+| ------------------ | --------------------------------------------- | ------------------ | ---------------------------------------------------------------------- |
+| `QueryMaster`      | Rows returned                                 | `IndexAndFilter`   | Two linear passes                                                      |
+| `IndexAndFilter`   | `tableNames.length === 0`                     | `Assembled`        | Skips PRAGMA queries                                                   |
+| `IndexAndFilter`   | `tableNames.length > 0`                       | `BatchIntrospect`  | 4 concurrent `client.execute` calls                                    |
+| `BatchIntrospect`  | All 4 resolve                                 | `Assembled`        | Groups rows by table/index                                             |
+| `BatchIntrospect`  | Any rejects                                   | `FallbackDecision` | PRAGMA TVF errors are non-retryable (fixed B1, B2)                     |
+| `FallbackDecision` | `isPragmaTableValuedFunctionUnavailable(err)` | `PragmaFallback`   | Calls `cancelPendingRetries(client)`, then runs chunked `PRAGMA` calls |
+| `FallbackDecision` | Other error                                   | `Failed`           | Rethrows error                                                         |
+| `PragmaFallback`   | All chunks resolve                            | `Assembled`        | Returns `Table[]`                                                      |
 
 ---
 
@@ -148,13 +148,13 @@ This document catalogs every explicit and implicit state machine in `turso-intro
 
 ### Transition Table
 
-| From | Event / Guard | To | Notes |
-| --- | --- | --- | --- |
-| `Unvisited` | `visit(tableKey)` | `Visiting` | Iterates `table.foreignKeys` |
-| `Visiting` | `asciiLower(fk.table)` resolves to another table in `tableMap` | Recurse `visit(depKey)` | ASCII-only case-insensitive lookup (fixed B12); non-ASCII case variants stay distinct keys |
-| `Visiting` | Re-entered while `visiting.has(tableKey)` | Return (cycle broken) | Continues caller |
-| `Visiting` | All dependencies visited | `Visited` | Appends table to `sorted` |
-| `Visited` | `visit(tableKey)` | No-op | Already emitted |
+| From        | Event / Guard                                                  | To                      | Notes                                                                                      |
+| ----------- | -------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------ |
+| `Unvisited` | `visit(tableKey)`                                              | `Visiting`              | Iterates `table.foreignKeys`                                                               |
+| `Visiting`  | `asciiLower(fk.table)` resolves to another table in `tableMap` | Recurse `visit(depKey)` | ASCII-only case-insensitive lookup (fixed B12); non-ASCII case variants stay distinct keys |
+| `Visiting`  | Re-entered while `visiting.has(tableKey)`                      | Return (cycle broken)   | Continues caller                                                                           |
+| `Visiting`  | All dependencies visited                                       | `Visited`               | Appends table to `sorted`                                                                  |
+| `Visited`   | `visit(tableKey)`                                              | No-op                   | Already emitted                                                                            |
 
 ---
 
@@ -200,16 +200,16 @@ No confirmed invalid states found in SM5.
 
 ### Transition Table
 
-| From | Event / Guard | To | Notes |
-| --- | --- | --- | --- |
-| `SourceReceived` | `existsSync(expandHome(source))` is `true` | `FilesystemProbe` | `~` expanded first (fixed B9) |
-| `SourceReceived` | `existsSync(expandHome(source))` is `false` | `DatabaseIntrospect` | Passes `source` to `createDbClient` |
-| `FilesystemProbe` | `stats.isDirectory()` | `Failed(exit 2)` | `invalidArgsError` |
-| `FilesystemProbe` | `stats.isFile()` | `SqliteMagicCheck` | Reads 16-byte header |
-| `SqliteMagicCheck` | Header matches `"SQLite format 3\0"` | `DatabaseIntrospect` | Passes `pathToFileURL(resolve(expandedSource))` (fixed B7) |
-| `SqliteMagicCheck` | Header does not match | `SchemaFileRead` | `fs.readFile(expandedSource, "utf-8")` |
-| `SchemaFileRead` | Read fails (e.g. `EACCES`) | `Failed(exit 1)` | Propagates error directly (fixed B8) |
-| `SchemaFileRead` / `DatabaseIntrospect` | Both `Promise.all` branches resolve | `HeaderStrip` -> `Compared` | Client proxy aborts pending retries on close (fixed B2) |
+| From                                    | Event / Guard                               | To                          | Notes                                                      |
+| --------------------------------------- | ------------------------------------------- | --------------------------- | ---------------------------------------------------------- |
+| `SourceReceived`                        | `existsSync(expandHome(source))` is `true`  | `FilesystemProbe`           | `~` expanded first (fixed B9)                              |
+| `SourceReceived`                        | `existsSync(expandHome(source))` is `false` | `DatabaseIntrospect`        | Passes `source` to `createDbClient`                        |
+| `FilesystemProbe`                       | `stats.isDirectory()`                       | `Failed(exit 2)`            | `invalidArgsError`                                         |
+| `FilesystemProbe`                       | `stats.isFile()`                            | `SqliteMagicCheck`          | Reads 16-byte header                                       |
+| `SqliteMagicCheck`                      | Header matches `"SQLite format 3\0"`        | `DatabaseIntrospect`        | Passes `pathToFileURL(resolve(expandedSource))` (fixed B7) |
+| `SqliteMagicCheck`                      | Header does not match                       | `SchemaFileRead`            | `fs.readFile(expandedSource, "utf-8")`                     |
+| `SchemaFileRead`                        | Read fails (e.g. `EACCES`)                  | `Failed(exit 1)`            | Propagates error directly (fixed B8)                       |
+| `SchemaFileRead` / `DatabaseIntrospect` | Both `Promise.all` branches resolve         | `HeaderStrip` -> `Compared` | Client proxy aborts pending retries on close (fixed B2)    |
 
 ---
 
@@ -252,27 +252,27 @@ No confirmed invalid states found in SM5.
 
 ### Priority 1 (High — Auth State Corruption & Diff Source Misrouting) — Issues #38 & #37
 
-- **B4 — Raw `RS256` platform token silently used as database `authToken` when `--org` is omitted** *(Issue #38)*
+- **B4 — Raw `RS256` platform token silently used as database `authToken` when `--org` is omitted** _(Issue #38)_
   - **Evidence**: Previously `getAuthToken` in `src/lib/db.ts` returned the raw `RS256` token when `org` was undefined, violating I1.2.
   - **Status**: Fixed (`src/lib/db.ts`; tests in `src/lib/db.test.ts`).
 
-- **B5 — Platform token exchange interpolates full `libsql://` / `https://` URL as database name** *(Issue #38)*
+- **B5 — Platform token exchange interpolates full `libsql://` / `https://` URL as database name** _(Issue #38)_
   - **Evidence**: Previously `createDbClient` passed `config.database` verbatim to `createDatabaseToken`, producing `.../databases/libsql://mydb-myorg.turso.io/auth/tokens`.
   - **Status**: Fixed (`src/lib/db.ts`; tests in `src/lib/db.test.ts`).
 
-- **B6 — Token exchange skips retry policy & missing `--org` exits with code 1 instead of 2** *(Issue #38)*
+- **B6 — Token exchange skips retry policy & missing `--org` exits with code 1 instead of 2** _(Issue #38)_
   - **Evidence**: Previously `createDatabaseToken` called `fetch` without `withRetry`, and `resolveDatabaseUrl` threw a plain `Error` (exit 1) instead of `invalidArgsError` (exit 2).
   - **Status**: Fixed (`src/lib/db.ts`; tests in `src/lib/db.test.ts`, `src/cli.test.ts`).
 
-- **B7 — Local SQLite file without path separator or `.db`/`.sqlite` extension misrouted to remote Turso URL in `diff`** *(Issue #37)*
+- **B7 — Local SQLite file without path separator or `.db`/`.sqlite` extension misrouted to remote Turso URL in `diff`** _(Issue #37)_
   - **Evidence**: Previously `src/commands/diff.ts` passed raw `source` to `createDbClient` after `isSqliteDatabaseFile` matched, causing `looksLikeLocalDatabasePath` to return `false` for bare CWD filenames.
   - **Status**: Fixed (`src/commands/diff.ts`; tests in `src/commands/diff.test.ts`).
 
-- **B8 — Swallowed `fs.readFile` error in `diff` falls through to `createDbClient`** *(Issue #37)*
+- **B8 — Swallowed `fs.readFile` error in `diff` falls through to `createDbClient`** _(Issue #37)_
   - **Evidence**: Previously `getSchemaSql` caught and ignored non-`CliError` exceptions during `fs.stat`/`fs.readFile`, misrouting unreadable schema files to `createDbClient`.
   - **Status**: Fixed (`src/commands/diff.ts`; tests in `src/commands/diff.test.ts`).
 
-- **B9 — Tilde-prefixed schema file (`~/schema.sql`) misclassified as SQLite database in `diff`** *(Issue #37)*
+- **B9 — Tilde-prefixed schema file (`~/schema.sql`) misclassified as SQLite database in `diff`** _(Issue #37)_
   - **Evidence**: Previously `existsSync(source)` ran without expanding `~`, falling through to `createDbClient` which expanded `~` and opened the `.sql` text file as a SQLite database.
   - **Status**: Fixed (`src/commands/diff.ts`; tests in `src/commands/diff.test.ts`).
 
@@ -298,9 +298,9 @@ No confirmed invalid states found in SM5.
 
 ## Issue Grouping
 
-| Issue | Priority | Bugs | Scope | Status |
-| --- | --- | --- | --- | --- |
-| #36 | P0 | B1, B2, B3 | Retry error classification, `AbortSignal` / `client.close()` cancellation, and `withRetry` numeric guards | Fixed locally (open until PR merge) |
-| #38 | P1 | B4, B5, B6 | Platform token exchange validation, Turso URL database-name extraction, token-exchange retries, and exit code 2 for missing `--org` | Fixed locally (open until PR merge) |
-| #37 | P1 | B7, B8, B9 | `diff` source classification: `~` expansion, explicit `file://` URL for detected SQLite files, and surfacing `fs.readFile` errors | Fixed locally (open until PR merge) |
-| #39 | P2 | B10, B11, B12, B13 | Strict integer parsing for `--retries`/`--retry-delay`, empty `--tables`/`--exclude-tables` validation, case-insensitive FK topological sort, and `enablePositionalOptions()` for `diff` | Fixed locally (open until PR merge) |
+| Issue | Priority | Bugs               | Scope                                                                                                                                                                                    | Status                              |
+| ----- | -------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| #36   | P0       | B1, B2, B3         | Retry error classification, `AbortSignal` / `client.close()` cancellation, and `withRetry` numeric guards                                                                                | Fixed locally (open until PR merge) |
+| #38   | P1       | B4, B5, B6         | Platform token exchange validation, Turso URL database-name extraction, token-exchange retries, and exit code 2 for missing `--org`                                                      | Fixed locally (open until PR merge) |
+| #37   | P1       | B7, B8, B9         | `diff` source classification: `~` expansion, explicit `file://` URL for detected SQLite files, and surfacing `fs.readFile` errors                                                        | Fixed locally (open until PR merge) |
+| #39   | P2       | B10, B11, B12, B13 | Strict integer parsing for `--retries`/`--retry-delay`, empty `--tables`/`--exclude-tables` validation, case-insensitive FK topological sort, and `enablePositionalOptions()` for `diff` | Fixed locally (open until PR merge) |

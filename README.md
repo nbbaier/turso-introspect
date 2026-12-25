@@ -45,17 +45,20 @@ turso-introspect mydb --org myorg --stdout
 The CLI supports three authentication methods (in order of precedence):
 
 1. **Command-line flag** (highest priority):
+
    ```bash
    turso-introspect mydb --org myorg --token "your-token"
    ```
 
 2. **Environment variable** (recommended for CI/CD):
+
    ```bash
    export TURSO_AUTH_TOKEN="your-token"
    turso-introspect mydb --org myorg
    ```
 
 3. **Turso CLI authentication** (automatic):
+
    ```bash
    # If you're logged in via the Turso CLI, no token is needed
    turso auth login
@@ -154,11 +157,7 @@ bun add turso-introspect
 ```
 
 ```typescript
-import {
-	createDbClient,
-	formatSql,
-	introspectSchema,
-} from "turso-introspect";
+import { createDbClient, formatSql, introspectSchema } from "turso-introspect";
 
 const client = await createDbClient({ database: "mydb", org: "myorg" });
 const schema = await introspectSchema(client, "mydb");
