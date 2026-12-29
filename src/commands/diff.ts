@@ -78,29 +78,52 @@ const SHADOW_SUFFIXES = [
 	"_parent",
 ];
 
+const virtualTableName = (sql: string): string | null => {
+	const match = sql.match(
+		/^\s*CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\S+))/iu,
+	);
+	return match?.[1] || match?.[2] || match?.[3] || match?.[4] || null;
+};
+
 const restoreCommentedVirtualTables = (sql: string): string => {
 	const virtualNames: string[] = [];
-	const restored = sql.replaceAll(
-		/^-- (CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\S+)).*)$/gimu,
-		(
-			_match,
-			statement: string,
-			quoted: string,
-			backtick: string,
-			bracket: string,
-			bare: string,
-		) => {
-			virtualNames.push(
-				(quoted || backtick || bracket || bare || "").toLowerCase(),
-			);
-			return statement.trimEnd().endsWith(";") ? statement : `${statement};`;
-		},
-	);
+	const lines = sql.split("\n");
+	const restored: string[] = [];
+	for (let index = 0; index < lines.length; index += 1) {
+		const line = lines[index] ?? "";
+		const commented = line.match(/^-- (CREATE\s+VIRTUAL\s+TABLE\b.*)$/iu);
+		if (!commented?.[1]) {
+			restored.push(line);
+			continue;
+		}
+		const statementLines = [commented[1]];
+		while (
+			index + 1 < lines.length &&
+			(lines[index + 1] ?? "").startsWith("-- ")
+		) {
+			const next = (lines[index + 1] ?? "").slice(3);
+			if (
+				/^\s*(?:Table:|Virtual table|CREATE\s+)/iu.test(next) ||
+				next.trim() === ""
+			) {
+				break;
+			}
+			index += 1;
+			statementLines.push(next);
+		}
+		const statement = statementLines.join("\n");
+		const name = virtualTableName(statement);
+		if (name) {
+			virtualNames.push(name.toLowerCase());
+		}
+		restored.push(
+			statement.trimEnd().endsWith(";") ? statement : `${statement};`,
+		);
+	}
 	if (virtualNames.length === 0) {
-		return restored;
+		return restored.join("\n");
 	}
 	return restored
-		.split("\n")
 		.filter((line) => {
 			const created = line.match(
 				/^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|'([^']+)'|`([^`]+)`|\[([^\]]+)\]|(\S+))/iu,
@@ -120,11 +143,52 @@ const restoreCommentedVirtualTables = (sql: string): string => {
 		.join("\n");
 };
 
+const stripSqlTrivia = (sql: string): string => {
+	let result = "";
+	let index = 0;
+	while (index < sql.length) {
+		const char = sql[index] ?? "";
+		if (char === "'" || char === '"' || char === "`") {
+			const quote = char;
+			result += " ";
+			index += 1;
+			while (index < sql.length) {
+				if (sql[index] === quote) {
+					if (sql[index + 1] === quote) {
+						index += 2;
+						continue;
+					}
+					index += 1;
+					break;
+				}
+				index += 1;
+			}
+			continue;
+		}
+		if (char === "-" && sql[index + 1] === "-") {
+			const end = sql.indexOf("\n", index + 2);
+			index = end === -1 ? sql.length : end;
+			continue;
+		}
+		if (char === "/" && sql[index + 1] === "*") {
+			const end = sql.indexOf("*/", index + 2);
+			index = end === -1 ? sql.length : end + 2;
+			continue;
+		}
+		result += char;
+		index += 1;
+	}
+	return result;
+};
+
+const hasAttachStatement = (sql: string): boolean =>
+	/(?:^|;)\s*ATTACH\b/iu.test(stripSqlTrivia(sql));
+
 async function introspectSqlFile(source: string, sql: string): Promise<Schema> {
 	const client = createClient({ url: ":memory:" });
 	try {
 		const stripped = stripGeneratedHeader(sql);
-		if (/\bATTACH\b/iu.test(stripped)) {
+		if (hasAttachStatement(stripped)) {
 			throw invalidArgsError(
 				`Schema file "${source}" contains ATTACH, which is not allowed.`,
 			);

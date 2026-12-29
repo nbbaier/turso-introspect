@@ -304,6 +304,9 @@ describe("diffSchemas", () => {
 		const sql = renderMigration(diffSchemas(from, to));
 		expect(sql).toContain('ALTER TABLE "t" ADD COLUMN "n" INTEGER;');
 		expect(sql).toContain(
+			"-- MANUAL MIGRATION REQUIRED: t.g cannot be added with ALTER TABLE ADD COLUMN",
+		);
+		expect(sql).not.toContain(
 			'ALTER TABLE "t" ADD COLUMN "g" INTEGER GENERATED ALWAYS AS (a+1) STORED;',
 		);
 	});
@@ -418,9 +421,9 @@ describe("diffSchemas", () => {
 			'ALTER TABLE "t" ADD COLUMN "p_id" INTEGER REFERENCES p(id);',
 		);
 		expect(sql).toContain(
-			'ALTER TABLE "t" ADD COLUMN "n" INTEGER CHECK(n >= 0);',
+			"-- MANUAL MIGRATION REQUIRED: t.n cannot be added with ALTER TABLE ADD COLUMN",
 		);
-		expect(result.complete).toBe(true);
+		expect(result.complete).toBe(false);
 	});
 
 	test("marks REFERENCES columns with non-null defaults as manual", async () => {
@@ -486,6 +489,31 @@ describe("diffSchemas", () => {
 		const sql = renderMigration(diffSchemas(from, to));
 		expect(sql).not.toContain('DROP INDEX "idx";');
 		expect(sql).toContain("CREATE INDEX idx_keep_email ON keep(email);");
+	});
+
+	test("marks CHECK columns as manual because existing rows may fail the check", async () => {
+		const from = await schemaFromDdl("from", ["CREATE TABLE a(id INTEGER)"]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE a(id INTEGER, c INTEGER DEFAULT 0 CHECK (c > 0))",
+		]);
+
+		const result = diffSchemas(from, to);
+		expect(renderMigration(result)).toContain(
+			"-- MANUAL MIGRATION REQUIRED: a.c cannot be added with ALTER TABLE ADD COLUMN",
+		);
+		expect(result.complete).toBe(false);
+	});
+
+	test("does not crash when a manual column name has regex characters", async () => {
+		const from = await schemaFromDdl("from", ["CREATE TABLE t(id INTEGER)"]);
+		const to = await schemaFromDdl("to", [
+			'CREATE TABLE t(id INTEGER, "c(" TEXT NOT NULL)',
+			'CREATE INDEX ix ON t("c(")',
+		]);
+
+		const sql = renderMigration(diffSchemas(from, to));
+		expect(sql).toContain("MANUAL MIGRATION REQUIRED");
+		expect(sql).not.toContain('CREATE INDEX ix ON t("c(")');
 	});
 
 	test("ignores formatting-only table SQL differences", async () => {

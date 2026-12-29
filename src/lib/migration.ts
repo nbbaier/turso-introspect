@@ -518,6 +518,9 @@ const canAddColumn = (
 	) {
 		return false;
 	}
+	if (/\bCHECK\b/iu.test(clause)) {
+		return false;
+	}
 	return isConstantDefault(column.dflt_value);
 };
 
@@ -614,9 +617,24 @@ const collectIndexChanges = (
 			return false;
 		}
 		const sql = asciiLower(index.sql ?? "");
-		return ![...unavailableColumns].some((column) =>
-			new RegExp(`(?:^|[^a-z0-9_])${column}(?:$|[^a-z0-9_])`, "u").test(sql),
-		);
+		return ![...unavailableColumns].some((column) => {
+			let start = 0;
+			while (start <= sql.length - column.length) {
+				const indexAt = sql.indexOf(column, start);
+				if (indexAt === -1) {
+					return false;
+				}
+				const before = indexAt === 0 ? "" : (sql[indexAt - 1] ?? "");
+				const after = sql[indexAt + column.length] ?? "";
+				const boundary = (char: string) =>
+					char === "" || !/[a-z0-9_]/u.test(char);
+				if (boundary(before) && boundary(after)) {
+					return true;
+				}
+				start = indexAt + 1;
+			}
+			return false;
+		});
 	};
 
 	for (const [key, index] of fromIndexes) {
@@ -770,6 +788,7 @@ const emitColumnChanges = (
 		const columnName = clauseColumnName(clause) ?? key;
 		if (
 			/\bGENERATED\b/iu.test(clause) &&
+			!/\bSTORED\b/iu.test(clause) &&
 			!/\b(?:PRIMARY\s+KEY|UNIQUE)\b/iu.test(clause)
 		) {
 			steps.push(
