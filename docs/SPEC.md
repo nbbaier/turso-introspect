@@ -72,8 +72,7 @@ turso-introspect ./dev.db
 
 Produces executable SQL with:
 
-- Tables sorted in topological order based on foreign key dependencies
-- Foreign key constraints as separate `ALTER TABLE` statements (enables order-independent execution)
+- Tables emitted in dependency order (topological sort by foreign key references), so the file executes top-to-bottom
 - Indexes, views, and triggers included
 - Virtual tables (FTS5, R-tree, etc.) output as comments only
 - Minimal header comment with generation timestamp
@@ -90,11 +89,12 @@ Structured output with categorized schema objects:
     "version": "1.0.0"
   },
   "tables": [...],
-  "indexes": [...],
   "views": [...],
   "triggers": [...]
 }
 ```
+
+Indexes are nested within each table object.
 
 ## Output Destination
 
@@ -152,7 +152,6 @@ turso-introspect mydb --org myorg --tables users,posts --exclude-tables user_tem
 SQLite columns can have complex DEFAULT expressions. The CLI:
 
 - Preserves default values exactly as stored
-- Warns if a default looks potentially problematic
 - Use `--normalize-defaults` to normalize common patterns (e.g., various `CURRENT_TIMESTAMP` forms)
 
 ## Schema Diff Command
@@ -270,7 +269,7 @@ Subcommands:
 
 - **Runtime**: Bun (TypeScript)
 - **Database client**: `@libsql/client`
-- **CLI framework**: TBD (commander, yargs, or citty)
+- **CLI framework**: commander
 - **Distribution**: npm package with `bun build --compile` for optional standalone binary
 
 ## Schema Introspection Details
@@ -282,4 +281,4 @@ The tool queries SQLite system tables to extract schema:
 - `pragma_foreign_key_list()` - Foreign key relationships
 - `pragma_index_list()` / `pragma_index_info()` - Index details
 
-Foreign keys are output as separate ALTER TABLE statements to ensure the SQL can be executed in any order without dependency issues.
+Tables are emitted in topological order based on foreign key references, so the generated SQL executes top-to-bottom without dependency errors. (SQLite does not support adding foreign key constraints via `ALTER TABLE`.)
