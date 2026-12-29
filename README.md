@@ -144,9 +144,11 @@ turso-introspect diff libsql://production.turso.io ./local-schema.sql
 # Compare local SQLite database against remote
 turso-introspect diff ./dev.db libsql://production.turso.io
 
-# Output as migration SQL
+# Output as migration SQL that transforms db1 into db2
 turso-introspect diff db1 db2 --org myorg --diff-format migration
 ```
+
+Migration mode prints executable SQL for additive changes (`CREATE TABLE`, `CREATE INDEX`, eligible `ALTER TABLE ... ADD COLUMN`, and view/trigger replacements). Destructive statements such as `DROP TABLE` are emitted commented out. Changes that need a table rebuild are printed as `-- MANUAL MIGRATION REQUIRED` comments, and the command exits 1 when any such step remains. `.sql` schema files are loaded into a temporary in-memory database and introspected.
 
 ## Programmatic API
 
@@ -197,7 +199,7 @@ Options:
 
 Subcommands:
   diff <db1> <db2>      Compare schemas between two sources
-    --diff-format <f>   Output format: diff (default) or migration
+    --diff-format <f>   Output format: diff (default) or migration SQL
     --org <name>        Organization (when using db names)
     --token <token>     Authentication token
     --retries <number>  Retry failed connections N times (default: 3)

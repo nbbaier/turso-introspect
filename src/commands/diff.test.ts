@@ -187,3 +187,60 @@ describe("diff source classification (B7, B8, B9)", () => {
 		expect(exitCode).toBe(0);
 	});
 });
+
+describe("diff --diff-format migration", () => {
+	let tempDir: string;
+
+	beforeAll(async () => {
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "turso-migrate-test-"));
+	});
+
+	afterAll(async () => {
+		await fs.rm(tempDir, { recursive: true, force: true });
+	});
+
+	test("prints migration SQL from one schema file to another", async () => {
+		const fromFile = path.join(tempDir, "from.sql");
+		const toFile = path.join(tempDir, "to.sql");
+		await fs.writeFile(
+			fromFile,
+			"CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT);\nCREATE TABLE stale (id INTEGER PRIMARY KEY);\n",
+		);
+		await fs.writeFile(
+			toFile,
+			"CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, name TEXT);\nCREATE TABLE posts (id INTEGER PRIMARY KEY);\nCREATE INDEX idx_posts_id ON posts (id);\n",
+		);
+
+		const proc = Bun.spawn(
+			[
+				"bun",
+				"run",
+				"src/index.ts",
+				"diff",
+				fromFile,
+				toFile,
+				"--diff-format",
+				"migration",
+				"-q",
+			],
+			{
+				cwd: process.cwd(),
+				stdout: "pipe",
+				stderr: "pipe",
+			},
+		);
+
+		const [stdout, stderr, exitCode] = await Promise.all([
+			new Response(proc.stdout).text(),
+			new Response(proc.stderr).text(),
+			proc.exited,
+		]);
+
+		expect(stderr).toBe("");
+		expect(stdout).toContain("CREATE TABLE posts");
+		expect(stdout).toContain("CREATE INDEX idx_posts_id");
+		expect(stdout).toContain('ALTER TABLE "users" ADD COLUMN "name" TEXT;');
+		expect(stdout).toContain('-- DROP TABLE "stale";');
+		expect(exitCode).toBe(1);
+	});
+});

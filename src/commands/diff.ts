@@ -2,12 +2,14 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createClient } from "@libsql/client";
 import * as Diff from "diff";
 import { createDbClient, expandHome } from "../lib/db.js";
-import { invalidArgsError } from "../lib/errors.js";
+import { connectionError, invalidArgsError } from "../lib/errors.js";
 import { formatSql } from "../lib/formatter.js";
 import { Logger } from "../lib/logger.js";
-import { introspectSchema } from "../lib/schema.js";
+import { diffSchemas, renderMigration } from "../lib/migration.js";
+import { introspectSchema, type Schema } from "../lib/schema.js";
 
 interface DiffOptions {
 	diffFormat?: string;
@@ -62,11 +64,27 @@ async function isSqliteDatabaseFile(path: string): Promise<boolean> {
 	}
 }
 
-async function getSchemaSql(
+async function introspectSqlFile(source: string, sql: string): Promise<Schema> {
+	const client = createClient({ url: ":memory:" });
+	try {
+		await client.executeMultiple(stripGeneratedHeader(sql));
+		return await introspectSchema(client, source);
+	} catch (error: unknown) {
+		const message = error instanceof Error ? error.message : String(error);
+		throw connectionError(
+			`Failed to load schema file "${source}" into a temporary database: ${message}`,
+		);
+	} finally {
+		client.close();
+	}
+}
+
+async function getSchema(
 	source: string,
 	options: DiffOptions,
 	logger: Logger,
-): Promise<string> {
+	migrationMode: boolean,
+): Promise<{ schema: Schema | null; sql: string }> {
 	const expandedSource = expandHome(source);
 	let dbTarget = source;
 
@@ -83,7 +101,14 @@ async function getSchemaSql(
 				dbTarget = pathToFileURL(resolve(expandedSource)).toString();
 			} else {
 				logger.verbose(`Reading schema from file: ${source}`);
-				return await fs.readFile(expandedSource, "utf-8");
+				const sql = await fs.readFile(expandedSource, "utf-8");
+				if (!migrationMode) {
+					return { schema: null, sql };
+				}
+				return {
+					schema: await introspectSqlFile(source, sql),
+					sql,
+				};
 			}
 		}
 	}
@@ -99,7 +124,7 @@ async function getSchemaSql(
 
 	try {
 		const schema = await introspectSchema(client, source);
-		return formatSql(schema);
+		return { schema, sql: formatSql(schema) };
 	} finally {
 		client.close();
 	}
@@ -134,19 +159,30 @@ export async function diff(db1: string, db2: string, options: DiffOptions) {
 
 	logger.info(`Comparing ${db1} and ${db2}...`);
 
-	const [sql1, sql2] = await Promise.all([
-		getSchemaSql(db1, options, logger),
-		getSchemaSql(db2, options, logger),
+	const migrationMode = diffFormat === "migration";
+	const [source1, source2] = await Promise.all([
+		getSchema(db1, options, logger, migrationMode),
+		getSchema(db2, options, logger, migrationMode),
 	]);
 
-	if (diffFormat === "migration") {
-		logger.warn(
-			'"migration" format is not fully implemented yet. Falling back to unified diff.',
-		);
+	if (migrationMode) {
+		if (!source1.schema || !source2.schema) {
+			throw connectionError("Migration format requires introspected schemas.");
+		}
+		const result = diffSchemas(source1.schema, source2.schema);
+		if (result.steps.length === 0) {
+			logger.success("Schemas are identical.");
+			return;
+		}
+		process.stdout.write(renderMigration(result));
+		if (!result.complete) {
+			process.exitCode = 1;
+		}
+		return;
 	}
 
-	const body1 = stripGeneratedHeader(sql1);
-	const body2 = stripGeneratedHeader(sql2);
+	const body1 = stripGeneratedHeader(source1.sql);
+	const body2 = stripGeneratedHeader(source2.sql);
 
 	if (body1 === body2) {
 		logger.success("Schemas are identical.");

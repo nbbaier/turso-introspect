@@ -169,12 +169,14 @@ turso-introspect diff libsql://production.turso.io ./local-schema.sql
 # Compare local SQLite database against remote
 turso-introspect diff ./dev.db libsql://production.turso.io
 
-# Output as migration SQL
+# Output as migration SQL that transforms db1 into db2
 turso-introspect diff db1 db2 --org myorg --diff-format migration
 
 # Output as unified diff (default)
 turso-introspect diff db1 db2 --org myorg --diff-format diff
 ```
+
+`--diff-format migration` prints SQL that transforms the first source into the second. Additive statements are executable. `DROP TABLE` and `DROP COLUMN` are commented out. Column type changes, foreign-key changes, and other rebuild-only edits are printed as `-- MANUAL MIGRATION REQUIRED` comments. The command exits 1 when any commented destructive or manual step remains. `.sql` files are executed into a temporary in-memory database and introspected.
 
 ## Connection Handling
 
@@ -240,7 +242,7 @@ Options:
 
 Subcommands:
   diff <db1> <db2>      Compare schemas between two sources
-    --diff-format <f>   Output format: diff (default) or migration
+    --diff-format <f>   Output format: diff (default) or migration SQL
     --org <name>        Organization (when using db names)
     --token <token>     Authentication token
     --retries <number>  Retry failed connections N times (default: 3)
@@ -255,12 +257,14 @@ Subcommands:
 
 ## Exit Codes
 
-| Code | Meaning                            |
-| ---- | ---------------------------------- |
-| 0    | Success                            |
-| 1    | Connection or authentication error |
-| 2    | Invalid arguments                  |
-| 3    | Database not found                 |
+`diff --diff-format migration` exits 1 when the generated script still contains commented destructive statements or `-- MANUAL MIGRATION REQUIRED` comments. Identical schemas exit 0.
+
+| Code | Meaning                                                               |
+| ---- | --------------------------------------------------------------------- |
+| 0    | Success                                                               |
+| 1    | Connection or authentication error, or an incomplete migration script |
+| 2    | Invalid arguments                                                     |
+| 3    | Database not found                                                    |
 
 ## Technical Implementation
 
