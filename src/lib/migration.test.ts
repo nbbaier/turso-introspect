@@ -114,7 +114,7 @@ describe("diffSchemas", () => {
 		expect(sql).toContain("CREATE VIEW vw AS SELECT 'a b' AS value;");
 	});
 
-	test("parenthesizes expression defaults when adding a column", async () => {
+	test("marks non-constant added-column defaults as manual", async () => {
 		const from = await schemaFromDdl("from", ["CREATE TABLE t(id INTEGER)"]);
 		const to = await schemaFromDdl("to", [
 			"CREATE TABLE t(id INTEGER, n INTEGER DEFAULT (1+2))",
@@ -123,22 +123,10 @@ describe("diffSchemas", () => {
 		const result = diffSchemas(from, to);
 		const sql = renderMigration(result);
 		expect(sql).toContain(
-			'ALTER TABLE "t" ADD COLUMN "n" INTEGER DEFAULT (1+2);',
+			"-- MANUAL MIGRATION REQUIRED: t.n cannot be added with ALTER TABLE ADD COLUMN",
 		);
-		expect(result.complete).toBe(true);
-
-		const client = createClient({ url: ":memory:" });
-		try {
-			await client.execute("CREATE TABLE t(id INTEGER)");
-			await client.executeMultiple(sql);
-			const migrated = await introspectSchema(client, "migrated");
-			expect(
-				migrated.tables[0]?.columns.find((column) => column.name === "n")
-					?.dflt_value,
-			).toBe("1+2");
-		} finally {
-			client.close();
-		}
+		expect(sql).not.toContain('ALTER TABLE "t" ADD COLUMN');
+		expect(result.complete).toBe(false);
 	});
 
 	test("drops indexes before recreating a reused index name", async () => {
@@ -175,5 +163,122 @@ describe("diffSchemas", () => {
 		} finally {
 			client.close();
 		}
+	});
+
+	test("detects composite foreign-key changes when a column is added", async () => {
+		const from = await schemaFromDdl("from", [
+			"CREATE TABLE p(x INTEGER, y INTEGER, PRIMARY KEY(x,y))",
+			"CREATE TABLE t(a INTEGER, b INTEGER, FOREIGN KEY(a) REFERENCES p(x), FOREIGN KEY(b) REFERENCES p(y))",
+		]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE p(x INTEGER, y INTEGER, PRIMARY KEY(x,y))",
+			"CREATE TABLE t(a INTEGER, b INTEGER, n INTEGER, FOREIGN KEY(a,b) REFERENCES p(x,y))",
+		]);
+
+		const result = diffSchemas(from, to);
+		expect(renderMigration(result)).toContain(
+			"-- MANUAL MIGRATION REQUIRED: t foreign keys changed; table rebuild needed",
+		);
+		expect(result.complete).toBe(false);
+	});
+
+	test("marks added virtual tables as manual and skips shadow tables", async () => {
+		const from = await schemaFromDdl("from", ["CREATE TABLE t(id INTEGER)"]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE t(id INTEGER)",
+			"CREATE VIRTUAL TABLE docs USING fts5(body)",
+		]);
+
+		const result = diffSchemas(from, to);
+		const sql = renderMigration(result);
+		expect(sql).toContain(
+			"-- MANUAL MIGRATION REQUIRED: virtual table docs must be created manually",
+		);
+		expect(sql).not.toContain("CREATE TABLE 'docs_content'");
+		expect(result.complete).toBe(false);
+	});
+
+	test("detects collate and autoincrement changes beside added columns", async () => {
+		const collateFrom = await schemaFromDdl("from", [
+			"CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)",
+		]);
+		const collateTo = await schemaFromDdl("to", [
+			"CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, n TEXT)",
+		]);
+		expect(diffSchemas(collateFrom, collateTo).complete).toBe(false);
+
+		const autoFrom = await schemaFromDdl("from", [
+			"CREATE TABLE t(id INTEGER PRIMARY KEY)",
+		]);
+		const autoTo = await schemaFromDdl("to", [
+			"CREATE TABLE t(id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER)",
+		]);
+		expect(diffSchemas(autoFrom, autoTo).complete).toBe(false);
+	});
+
+	test("requires existing columns to stay an ordered prefix", async () => {
+		const from = await schemaFromDdl("from", [
+			"CREATE TABLE t(a TEXT, b TEXT)",
+		]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE t(a TEXT, n TEXT, b TEXT)",
+		]);
+
+		const result = diffSchemas(from, to);
+		expect(renderMigration(result)).toContain(
+			"-- MANUAL MIGRATION REQUIRED: t column order changed; table rebuild needed",
+		);
+		expect(result.complete).toBe(false);
+	});
+
+	test("comments every line of destructive statements", async () => {
+		const from = await schemaFromDdl("from", [
+			'CREATE TABLE "old\nDROP TABLE keep; --" (id INTEGER)',
+			"CREATE TABLE keep(id INTEGER)",
+		]);
+		const to = await schemaFromDdl("to", ["CREATE TABLE keep(id INTEGER)"]);
+
+		const sql = renderMigration(diffSchemas(from, to));
+		expect(sql).toContain('-- DROP TABLE "old');
+		expect(sql).toContain('-- DROP TABLE keep; --";');
+		expect(sql).not.toMatch(/^DROP TABLE keep;/mu);
+	});
+
+	test("adds a column that is covered by an explicit unique index", async () => {
+		const from = await schemaFromDdl("from", ["CREATE TABLE t(id INTEGER)"]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE t(id INTEGER, email TEXT)",
+			"CREATE UNIQUE INDEX ix ON t(email)",
+		]);
+
+		const result = diffSchemas(from, to);
+		const sql = renderMigration(result);
+		expect(sql).toContain('ALTER TABLE "t" ADD COLUMN "email" TEXT;');
+		expect(sql).toContain("CREATE UNIQUE INDEX ix ON t(email);");
+		expect(result.complete).toBe(true);
+	});
+
+	test("does not hang on CHECK tokens inside comments", async () => {
+		const from = await schemaFromDdl("from", [
+			"CREATE TABLE t(id INTEGER /* CHECK(( */)",
+		]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE t(id INTEGER /* CHECK(( */, n INTEGER)",
+		]);
+
+		expect(diffSchemas(from, to).steps.length).toBeGreaterThan(0);
+	});
+
+	test("does not treat STRICT in a default or column name as a table option", async () => {
+		const from = await schemaFromDdl("from", ["CREATE TABLE t(id INTEGER)"]);
+		const defaultTo = await schemaFromDdl("to", [
+			"CREATE TABLE t(id INTEGER, status TEXT DEFAULT 'STRICT')",
+		]);
+		const nameTo = await schemaFromDdl("to", [
+			"CREATE TABLE t(id INTEGER, strict TEXT)",
+		]);
+
+		expect(diffSchemas(from, defaultTo).complete).toBe(true);
+		expect(diffSchemas(from, nameTo).complete).toBe(true);
 	});
 });
