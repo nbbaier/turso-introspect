@@ -90,8 +90,7 @@ Databases can be specified in two ways:
 
 Produces executable SQL with:
 
-- Tables sorted in topological order based on foreign key dependencies
-- Foreign key constraints as separate `ALTER TABLE` statements (enables order-independent execution)
+- Tables emitted in dependency order (topological sort by foreign key references), so the file executes top-to-bottom
 - Indexes, views, and triggers included
 - Virtual tables (FTS5, R-tree, etc.) output as comments only
 - Minimal header comment with generation timestamp
