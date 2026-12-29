@@ -4,10 +4,10 @@ Bun/TypeScript CLI and library that introspects Turso/libsql (and local SQLite) 
 
 ## Commands
 
-Run `bun install` first in any fresh checkout or worktree. Bun skips the root `prepare` script, so install the lefthook pre-commit hook once per clone with `bunx lefthook install` (worktrees share it). Use the repo's own `tsc`/`biome` via scripts, not `bunx tsc`.
+Run `bun install` first in any fresh checkout or worktree. Bun skips the root `prepare` script, so install the lefthook pre-commit hook once per clone with `bunx lefthook install` (worktrees share it). Use the repo's own `tsc` via scripts, not `bunx tsc`.
 
 - `bun run ci`: the full gate, identical to GitHub CI (check, typecheck, test, build). Green `bun run ci` is the done criterion.
-- `bun run fix`: apply Biome fixes; the pre-commit hook does this for staged files.
+- `bun run fix`: apply Ultracite fixes; the pre-commit hook does this for staged files.
 - `bun run src/index.ts --help`: run the CLI from source.
 - `scripts/pr-verify.sh <pr> [--keep] [--allow-fork]`: verify a PR when reviewing: merges it into fresh `main` in a throwaway worktree (as CI does), installs from the frozen lockfile, and runs `bun run ci`. It runs the PR's code locally, so read the diff first.
 
@@ -47,7 +47,7 @@ src/
 - **Foreign keys**: SQLite cannot add FK constraints after creation, so table order comes from the topological sort; cycles must degrade gracefully.
 - **Filtered by default** (unless `--include-system`): `sqlite_*`, `_litestream_*`, `_cf_*`. Virtual tables (FTS5, R-tree) are emitted as comments.
 - **`--diff-format migration`** emits SQL that transforms the first source into the second. `DROP TABLE` and `DROP COLUMN` are commented out. Rebuild-only changes are `-- MANUAL MIGRATION REQUIRED` comments. Exit 1 when any commented destructive step or manual step remains. `.sql` files are executed into `:memory:` and introspected.
-- **Style**: tabs, double quotes, `.js` extensions on relative imports, `node:` prefix for builtins. libsql rows are loosely typed: cast fields (`String(row.name)`, `Number(row.cid)`).
+- **Style**: Ultracite with Oxlint and Oxfmt, `.js` extensions on relative imports, `node:` prefix for builtins. libsql rows are loosely typed: cast fields (`String(row.name)`, `Number(row.cid)`).
 - **Editing `package.json`**: it is tab-indented; prefer `npm pkg set` over string replacement.
 
 ## References

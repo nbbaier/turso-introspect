@@ -106,17 +106,16 @@ Produces row interfaces and a `Tables` index for type-safe application code:
 
 ```ts
 export interface Users {
-	id: number;
-	email: string;
+  id: number;
+  email: string;
 }
 
 export interface Tables {
-	users: Users;
+  users: Users;
 }
 ```
 
-Columns declared as primary keys are emitted as non-nullable, even when SQLite's
-metadata does not mark them `NOT NULL`.
+Columns declared as primary keys are emitted as non-nullable, even when SQLite's metadata does not mark them `NOT NULL`.
 
 ## Table Filtering
 
