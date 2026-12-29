@@ -64,10 +64,68 @@ async function isSqliteDatabaseFile(path: string): Promise<boolean> {
 	}
 }
 
+const SHADOW_SUFFIXES = [
+	"_data",
+	"_idx",
+	"_content",
+	"_docsize",
+	"_config",
+	"_segments",
+	"_segdir",
+	"_stat",
+	"_node",
+	"_rowid",
+	"_parent",
+];
+
+const restoreCommentedVirtualTables = (sql: string): string => {
+	const virtualNames: string[] = [];
+	const restored = sql.replaceAll(
+		/^-- (CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\S+)).*)$/gimu,
+		(
+			_match,
+			statement: string,
+			quoted: string,
+			backtick: string,
+			bracket: string,
+			bare: string,
+		) => {
+			virtualNames.push(
+				(quoted || backtick || bracket || bare || "").toLowerCase(),
+			);
+			return statement;
+		},
+	);
+	if (virtualNames.length === 0) {
+		return restored;
+	}
+	return restored
+		.split("\n")
+		.filter((line) => {
+			const created = line.match(
+				/^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|'([^']+)'|`([^`]+)`|\[([^\]]+)\]|(\S+))/iu,
+			);
+			const name = (
+				created?.[1] ||
+				created?.[2] ||
+				created?.[3] ||
+				created?.[4] ||
+				created?.[5] ||
+				""
+			).toLowerCase();
+			return !virtualNames.some((virtual) =>
+				SHADOW_SUFFIXES.some((suffix) => name === `${virtual}${suffix}`),
+			);
+		})
+		.join("\n");
+};
+
 async function introspectSqlFile(source: string, sql: string): Promise<Schema> {
 	const client = createClient({ url: ":memory:" });
 	try {
-		await client.executeMultiple(stripGeneratedHeader(sql));
+		await client.executeMultiple(
+			restoreCommentedVirtualTables(stripGeneratedHeader(sql)),
+		);
 		return await introspectSchema(client, source);
 	} catch (error: unknown) {
 		const message = error instanceof Error ? error.message : String(error);

@@ -27,6 +27,20 @@ const isVirtualTableSql = (sql: string): boolean =>
 const sqlEquals = (left: string, right: string): boolean =>
 	left.trim() === right.trim();
 
+const SHADOW_SUFFIXES = [
+	"_data",
+	"_idx",
+	"_content",
+	"_docsize",
+	"_config",
+	"_segments",
+	"_segdir",
+	"_stat",
+	"_node",
+	"_rowid",
+	"_parent",
+];
+
 const explicitIndexes = (table: Table): Index[] =>
 	table.indexes.filter((index) => index.origin === "c");
 
@@ -231,12 +245,88 @@ const splitSqlList = (sql: string): string[] => {
 	return parts;
 };
 
+const stripComments = (sql: string): string => {
+	let result = "";
+	let index = 0;
+	while (index < sql.length) {
+		const char = sql[index] ?? "";
+		if (char === "'" || char === '"' || char === "`") {
+			const end = skipQuoted(sql, index);
+			result += sql.slice(index, end + 1);
+			index = end + 1;
+			continue;
+		}
+		const skipped = skipComment(sql, index);
+		if (skipped !== index) {
+			result += " ";
+			index = skipped + 1;
+			continue;
+		}
+		result += char;
+		index += 1;
+	}
+	return result;
+};
+
+const normalizeSqlFragment = (sql: string): string => {
+	const stripped = stripComments(sql);
+	let result = "";
+	let index = 0;
+	let pendingSpace = false;
+	while (index < stripped.length) {
+		const char = stripped[index] ?? "";
+		if (char === "'" || char === '"' || char === "`") {
+			if (pendingSpace && result.length > 0) {
+				result += " ";
+			}
+			pendingSpace = false;
+			const end = skipQuoted(stripped, index);
+			const quoted = stripped.slice(index, end + 1);
+			if (char === "'") {
+				result += quoted;
+			} else {
+				const quote = char;
+				result += quoted.slice(1, -1).replaceAll(`${quote}${quote}`, quote);
+			}
+			index = end + 1;
+			continue;
+		}
+		if (char === "[") {
+			if (pendingSpace && result.length > 0) {
+				result += " ";
+			}
+			pendingSpace = false;
+			const end = stripped.indexOf("]", index + 1);
+			result +=
+				end === -1 ? stripped.slice(index + 1) : stripped.slice(index + 1, end);
+			index = end === -1 ? stripped.length : end + 1;
+			continue;
+		}
+		if (/\s/u.test(char)) {
+			pendingSpace = true;
+			index += 1;
+			continue;
+		}
+		if (pendingSpace && result.length > 0) {
+			result += " ";
+		}
+		pendingSpace = false;
+		result += char;
+		index += 1;
+	}
+	return result.trim();
+};
+
 const clauseColumnName = (clause: string): string | null => {
-	const trimmed = clause.trim();
+	const trimmed = stripComments(clause).trim();
 	if (/^(?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN)\b/iu.test(trimmed)) {
 		return null;
 	}
-	if (trimmed.startsWith('"') || trimmed.startsWith("`")) {
+	if (
+		trimmed.startsWith('"') ||
+		trimmed.startsWith("`") ||
+		trimmed.startsWith("'")
+	) {
 		const quote = trimmed[0] ?? '"';
 		const end = skipQuoted(trimmed, 0);
 		return trimmed.slice(1, end).replaceAll(`${quote}${quote}`, quote);
@@ -245,24 +335,33 @@ const clauseColumnName = (clause: string): string | null => {
 		const end = trimmed.indexOf("]");
 		return end === -1 ? null : trimmed.slice(1, end);
 	}
-	const match = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)/u);
+	const match = trimmed.match(/^([^\s(]+)/u);
 	return match?.[1] ?? null;
 };
 
-const columnClauses = (sql: string): Map<string, string> => {
+const tableClauses = (
+	sql: string,
+): { columns: Map<string, string>; constraints: string[] } => {
 	const parsed = findTableBody(sql);
-	const clauses = new Map<string, string>();
+	const columns = new Map<string, string>();
+	const constraints: string[] = [];
 	if (!parsed) {
-		return clauses;
+		return { columns, constraints };
 	}
-	for (const clause of splitSqlList(parsed.body)) {
+	for (const raw of splitSqlList(parsed.body)) {
+		const clause = stripComments(raw).trim();
 		const name = clauseColumnName(clause);
 		if (name) {
-			clauses.set(asciiLower(name), clause);
+			columns.set(asciiLower(name), clause);
+		} else if (clause.length > 0) {
+			constraints.push(normalizeSqlFragment(clause));
 		}
 	}
-	return clauses;
+	return { columns, constraints };
 };
+
+const columnClauses = (sql: string): Map<string, string> =>
+	tableClauses(sql).columns;
 
 const extractCheckClauses = (sql: string): string[] => {
 	const clauses: string[] = [];
@@ -320,15 +419,6 @@ const extractCheckClauses = (sql: string): string[] => {
 	return clauses.toSorted();
 };
 
-const checkClausesEqual = (left: string, right: string): boolean => {
-	const leftChecks = extractCheckClauses(left);
-	const rightChecks = extractCheckClauses(right);
-	return (
-		leftChecks.length === rightChecks.length &&
-		leftChecks.every((clause, index) => clause === rightChecks[index])
-	);
-};
-
 const tableOptionsKey = (sql: string): string => {
 	const options = findTableBody(sql)?.options ?? "";
 	const stripped = options
@@ -348,7 +438,7 @@ const isConstantDefault = (value: string | null): boolean => {
 		return true;
 	}
 	const trimmed = value.trim();
-	if (/^NULL$/iu.test(trimmed)) {
+	if (/^(?:NULL|TRUE|FALSE)$/iu.test(trimmed)) {
 		return true;
 	}
 	if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/u.test(trimmed)) {
@@ -361,15 +451,20 @@ const isConstantDefault = (value: string | null): boolean => {
 
 const columnClauseRemainder = (clause: string): string => {
 	const trimmed = clause.trim();
-	if (trimmed.startsWith('"') || trimmed.startsWith("`")) {
-		return trimmed.slice(skipQuoted(trimmed, 0) + 1).trim();
+	const cleaned = stripComments(trimmed).trim();
+	if (
+		cleaned.startsWith('"') ||
+		cleaned.startsWith("`") ||
+		cleaned.startsWith("'")
+	) {
+		return cleaned.slice(skipQuoted(cleaned, 0) + 1).trim();
 	}
-	if (trimmed.startsWith("[")) {
-		const end = trimmed.indexOf("]");
-		return end === -1 ? "" : trimmed.slice(end + 1).trim();
+	if (cleaned.startsWith("[")) {
+		const end = cleaned.indexOf("]");
+		return end === -1 ? "" : cleaned.slice(end + 1).trim();
 	}
-	const match = trimmed.match(/^[A-Za-z_][A-Za-z0-9_]*/u);
-	return match ? trimmed.slice(match[0].length).trim() : trimmed;
+	const match = cleaned.match(/^[^\s(]+/u);
+	return match ? cleaned.slice(match[0].length).trim() : cleaned;
 };
 
 const addColumnSql = (
@@ -396,7 +491,14 @@ const addColumnSql = (
 	return `${parts.join(" ")};`;
 };
 
-const canAddColumn = (table: Table, column: Column): boolean => {
+const canAddColumn = (
+	table: Table,
+	column: Column,
+	clause: string | undefined,
+): boolean => {
+	if (!clause) {
+		return false;
+	}
 	if (column.pk !== 0) {
 		return false;
 	}
@@ -406,6 +508,13 @@ const canAddColumn = (table: Table, column: Column): boolean => {
 	if (
 		column.notnull !== 0 &&
 		(column.dflt_value === null || isSqlNullDefault(column.dflt_value))
+	) {
+		return false;
+	}
+	if (
+		/\bREFERENCES\b/iu.test(clause) &&
+		column.dflt_value !== null &&
+		!isSqlNullDefault(column.dflt_value)
 	) {
 		return false;
 	}
@@ -464,7 +573,25 @@ const virtualTableNames = (tables: Table[]): string[] =>
 		.map((table) => asciiLower(table.name));
 
 const isShadowTable = (table: Table, virtualNames: string[]): boolean =>
-	virtualNames.some((name) => asciiLower(table.name).startsWith(`${name}_`));
+	virtualNames.some((name) =>
+		SHADOW_SUFFIXES.some(
+			(suffix) => asciiLower(table.name) === `${name}${suffix}`,
+		),
+	);
+
+const orphanShadowTables = (tables: Table[]): Table[] => {
+	const virtualNames = new Set(virtualTableNames(tables));
+	return tables.filter((table) =>
+		SHADOW_SUFFIXES.some((suffix) => {
+			const name = asciiLower(table.name);
+			if (!name.endsWith(suffix)) {
+				return false;
+			}
+			const owner = name.slice(0, -suffix.length);
+			return owner.length > 0 && !virtualNames.has(owner);
+		}),
+	);
+};
 
 const emitCreateTable = (table: Table): MigrationStep[] => {
 	if (isVirtualTableSql(table.sql)) {
@@ -488,11 +615,16 @@ const emitCreateTable = (table: Table): MigrationStep[] => {
 const collectIndexChanges = (
 	from: Table,
 	to: Table,
+	unavailableColumns: Set<string>,
 ): { drops: MigrationStep[]; creates: MigrationStep[] } => {
 	const drops: MigrationStep[] = [];
 	const creates: MigrationStep[] = [];
 	const fromIndexes = indexByName(explicitIndexes(from));
 	const toIndexes = indexByName(explicitIndexes(to));
+	const indexReady = (index: Index): boolean =>
+		index.columns.every(
+			(column) => !unavailableColumns.has(asciiLower(column)),
+		);
 
 	for (const [key, index] of fromIndexes) {
 		const next = toIndexes.get(key);
@@ -503,14 +635,26 @@ const collectIndexChanges = (
 		if (!sqlEquals(index.sql ?? "", next.sql ?? "")) {
 			drops.push(sqlStep(`DROP INDEX ${quoteIdent(index.name)};`));
 			if (next.sql) {
-				creates.push(sqlStep(`${next.sql};`));
+				creates.push(
+					indexReady(next)
+						? sqlStep(`${next.sql};`)
+						: manualStep(
+								`index ${next.name} depends on a column that was not added`,
+							),
+				);
 			}
 		}
 	}
 
 	for (const [key, index] of toIndexes) {
 		if (!fromIndexes.has(key) && index.sql) {
-			creates.push(sqlStep(`${index.sql};`));
+			creates.push(
+				indexReady(index)
+					? sqlStep(`${index.sql};`)
+					: manualStep(
+							`index ${index.name} depends on a column that was not added`,
+						),
+			);
 		}
 	}
 	return { drops, creates };
@@ -531,18 +675,25 @@ const existingColumnsAreAppendPrefix = (from: Table, to: Table): boolean => {
 	);
 };
 
-const emitColumnChanges = (from: Table, to: Table): MigrationStep[] => {
+const emitColumnChanges = (
+	from: Table,
+	to: Table,
+): { steps: MigrationStep[]; unavailable: Set<string> } => {
 	const steps: MigrationStep[] = [];
+	const unavailable = new Set<string>();
 	const fromColumns = indexByName(from.columns);
 	const toColumns = indexByName(to.columns);
+	const fromClauses = columnClauses(from.sql);
 	const toClauses = columnClauses(to.sql);
 
 	for (const [key, column] of toColumns) {
 		const previous = fromColumns.get(key);
 		if (!previous) {
-			if (canAddColumn(to, column)) {
-				steps.push(sqlStep(addColumnSql(to.name, column, toClauses.get(key))));
+			const clause = toClauses.get(key);
+			if (canAddColumn(to, column, clause) && clause) {
+				steps.push(sqlStep(addColumnSql(to.name, column, clause)));
 			} else {
+				unavailable.add(asciiLower(column.name));
 				steps.push(
 					manualStep(
 						`${to.name}.${column.name} cannot be added with ALTER TABLE ADD COLUMN`,
@@ -570,7 +721,32 @@ const emitColumnChanges = (from: Table, to: Table): MigrationStep[] => {
 		}
 	}
 
-	return steps;
+	for (const [key, clause] of toClauses) {
+		if (fromClauses.has(key) || toColumns.has(key)) {
+			continue;
+		}
+		const remainder = columnClauseRemainder(clause);
+		const columnName = clauseColumnName(clause) ?? key;
+		if (
+			/\bGENERATED\b/iu.test(clause) &&
+			!/\b(?:PRIMARY\s+KEY|UNIQUE)\b/iu.test(clause)
+		) {
+			steps.push(
+				sqlStep(
+					`ALTER TABLE ${quoteIdent(to.name)} ADD COLUMN ${quoteIdent(columnName)}${remainder.length > 0 ? ` ${remainder}` : ""};`,
+				),
+			);
+		} else {
+			unavailable.add(key);
+			steps.push(
+				manualStep(
+					`${to.name}.${key} cannot be added with ALTER TABLE ADD COLUMN`,
+				),
+			);
+		}
+	}
+
+	return { steps, unavailable };
 };
 
 const replacedViewNames = (from: View[], to: View[]): Set<string> => {
@@ -651,7 +827,10 @@ const sharedColumnClausesChanged = (from: Table, to: Table): boolean => {
 		}
 		const left = fromClauses.get(key);
 		const right = toClauses.get(key);
-		if (left !== undefined && right !== undefined && !sqlEquals(left, right)) {
+		if (left === undefined || right === undefined) {
+			return true;
+		}
+		if (normalizeSqlFragment(left) !== normalizeSqlFragment(right)) {
 			return true;
 		}
 	}
@@ -662,16 +841,59 @@ const tableDefinitionChangedBeyondHandledDiffs = (
 	from: Table,
 	to: Table,
 ): boolean => {
-	if (sqlEquals(from.sql, to.sql)) {
+	if (normalizeSqlFragment(from.sql) === normalizeSqlFragment(to.sql)) {
 		return false;
 	}
-	if (!foreignKeysEqual(from.foreignKeys, to.foreignKeys)) {
+
+	const addedColumns = new Set(
+		to.columns
+			.filter(
+				(column) =>
+					!from.columns.some(
+						(previous) => asciiLower(previous.name) === asciiLower(column.name),
+					),
+			)
+			.map((column) => asciiLower(column.name)),
+	);
+	const fromClauses = columnClauses(from.sql);
+	const toClauses = columnClauses(to.sql);
+	for (const key of toClauses.keys()) {
+		if (!fromClauses.has(key)) {
+			addedColumns.add(key);
+		}
+	}
+
+	const remainingForeignKeys = (table: Table): ForeignKey[] =>
+		table.foreignKeys.filter((fk) => !addedColumns.has(asciiLower(fk.from)));
+	if (!foreignKeysEqual(remainingForeignKeys(from), remainingForeignKeys(to))) {
 		return true;
 	}
 	if (!implicitIndexesEqual(from, to)) {
-		return true;
+		const addedInlineUnique = [...addedColumns].some((name) =>
+			columnHasInlineUnique(to, name),
+		);
+		if (!addedInlineUnique) {
+			return true;
+		}
 	}
-	if (!checkClausesEqual(from.sql, to.sql)) {
+
+	const checksOutsideAddedColumns = (table: Table): string[] => {
+		const clauses = columnClauses(table.sql);
+		const addedChecks = new Set(
+			[...addedColumns].flatMap((name) =>
+				extractCheckClauses(clauses.get(name) ?? ""),
+			),
+		);
+		return extractCheckClauses(table.sql).filter(
+			(clause) => !addedChecks.has(clause),
+		);
+	};
+	const fromChecks = checksOutsideAddedColumns(from);
+	const toChecks = checksOutsideAddedColumns(to);
+	if (
+		fromChecks.length !== toChecks.length ||
+		fromChecks.some((clause, index) => clause !== toChecks[index])
+	) {
 		return true;
 	}
 	if (tableOptionsKey(from.sql) !== tableOptionsKey(to.sql)) {
@@ -684,18 +906,32 @@ const tableDefinitionChangedBeyondHandledDiffs = (
 		return true;
 	}
 
+	const fromConstraints = tableClauses(from.sql).constraints.toSorted();
+	const toConstraints = tableClauses(to.sql).constraints.toSorted();
+	if (
+		fromConstraints.length !== toConstraints.length ||
+		fromConstraints.some((clause, index) => clause !== toConstraints[index])
+	) {
+		return true;
+	}
+
 	const fromColumns = indexByName(from.columns);
 	const toColumns = indexByName(to.columns);
 	const sharedColumnsUnchanged = from.columns.every((column) => {
 		const next = toColumns.get(asciiLower(column.name));
 		return next === undefined || columnsEqual(column, next);
 	});
+	const clauseNamesChanged =
+		fromClauses.size !== toClauses.size ||
+		[...toClauses.keys()].some((key) => !fromClauses.has(key)) ||
+		[...fromClauses.keys()].some((key) => !toClauses.has(key));
 	const onlyAddedOrRemovedColumns =
 		sharedColumnsUnchanged &&
 		(from.columns.length !== to.columns.length ||
-			to.columns.some((column) => !fromColumns.has(asciiLower(column.name))));
+			to.columns.some((column) => !fromColumns.has(asciiLower(column.name))) ||
+			clauseNamesChanged);
 
-	return !onlyAddedOrRemovedColumns && !sqlEquals(from.sql, to.sql);
+	return !onlyAddedOrRemovedColumns;
 };
 
 export const diffSchemas = (from: Schema, to: Schema): MigrationResult => {
@@ -711,6 +947,17 @@ export const diffSchemas = (from: Schema, to: Schema): MigrationResult => {
 	const fromTables = indexByName(fromVisible);
 	const toTables = indexByName(toVisible);
 	const replacedViews = replacedViewNames(from.views, to.views);
+
+	for (const table of [
+		...orphanShadowTables(from.tables),
+		...orphanShadowTables(to.tables),
+	]) {
+		steps.push(
+			manualStep(
+				`${table.name} looks like a virtual-table shadow table without its virtual table`,
+			),
+		);
+	}
 
 	const removedTables = fromVisible.filter(
 		(table) => !toTables.has(asciiLower(table.name)),
@@ -752,7 +999,27 @@ export const diffSchemas = (from: Schema, to: Schema): MigrationResult => {
 			}
 			continue;
 		}
-		if (!foreignKeysEqual(fromTable.foreignKeys, toTable.foreignKeys)) {
+		const addedColumnNames = new Set(
+			toTable.columns
+				.filter(
+					(column) =>
+						!fromTable.columns.some(
+							(previous) =>
+								asciiLower(previous.name) === asciiLower(column.name),
+						),
+				)
+				.map((column) => asciiLower(column.name)),
+		);
+		const remainingForeignKeys = (table: Table): ForeignKey[] =>
+			table.foreignKeys.filter(
+				(fk) => !addedColumnNames.has(asciiLower(fk.from)),
+			);
+		if (
+			!foreignKeysEqual(
+				remainingForeignKeys(fromTable),
+				remainingForeignKeys(toTable),
+			)
+		) {
 			survivingTableSteps.push(
 				manualStep(
 					`${toTable.name} foreign keys changed; table rebuild needed`,
@@ -766,8 +1033,13 @@ export const diffSchemas = (from: Schema, to: Schema): MigrationResult => {
 				),
 			);
 		}
-		survivingTableSteps.push(...emitColumnChanges(fromTable, toTable));
-		const indexChanges = collectIndexChanges(fromTable, toTable);
+		const columnChanges = emitColumnChanges(fromTable, toTable);
+		survivingTableSteps.push(...columnChanges.steps);
+		const indexChanges = collectIndexChanges(
+			fromTable,
+			toTable,
+			columnChanges.unavailable,
+		);
 		indexDrops.push(...indexChanges.drops);
 		indexCreates.push(...indexChanges.creates);
 		if (tableDefinitionChangedBeyondHandledDiffs(fromTable, toTable)) {
@@ -779,15 +1051,46 @@ export const diffSchemas = (from: Schema, to: Schema): MigrationResult => {
 		}
 	}
 
-	steps.push(...indexDrops);
+	const occupiedIndexes = removedTables.flatMap((table) =>
+		explicitIndexes(table),
+	);
+	const pendingCreates = [
+		...indexCreates,
+		...addedTables.flatMap((table) => emitCreateTable(table)),
+	];
+	const releasedIndexDrops = occupiedIndexes.flatMap((index) => {
+		const needed = pendingCreates.some(
+			(step) =>
+				step.kind === "sql" &&
+				asciiLower(step.sql).includes(asciiLower(index.name)),
+		);
+		return needed ? [sqlStep(`DROP INDEX ${quoteIdent(index.name)};`)] : [];
+	});
+
+	steps.push(...indexDrops, ...releasedIndexDrops);
 
 	for (const table of addedTables) {
 		steps.push(...emitCreateTable(table));
 	}
 
 	steps.push(...survivingTableSteps, ...indexCreates);
+
+	const occupiedTableNames = new Set(
+		removedTables.map((table) => asciiLower(table.name)),
+	);
+	const viewCreates = emitViewCreates(from.views, to.views).map((step) => {
+		const created = to.views.find((view) =>
+			step.sql.toLowerCase().includes(asciiLower(view.name)),
+		);
+		if (created && occupiedTableNames.has(asciiLower(created.name))) {
+			return manualStep(
+				`view ${created.name} cannot be created until table ${created.name} is dropped`,
+			);
+		}
+		return step;
+	});
 	steps.push(
-		...emitViewCreates(from.views, to.views),
+		...viewCreates,
 		...emitTriggerCreates(from.triggers, to.triggers, replacedViews),
 	);
 

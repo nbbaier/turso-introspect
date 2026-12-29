@@ -281,4 +281,161 @@ describe("diffSchemas", () => {
 		expect(diffSchemas(from, defaultTo).complete).toBe(true);
 		expect(diffSchemas(from, nameTo).complete).toBe(true);
 	});
+
+	test("does not hide ordinary tables that share a virtual-table prefix", async () => {
+		const from = await schemaFromDdl("from", [
+			"CREATE VIRTUAL TABLE docs USING fts5(body)",
+		]);
+		const to = await schemaFromDdl("to", [
+			"CREATE VIRTUAL TABLE docs USING fts5(body)",
+			"CREATE TABLE docs_metadata(id INTEGER)",
+		]);
+
+		const sql = renderMigration(diffSchemas(from, to));
+		expect(sql).toContain("CREATE TABLE docs_metadata");
+	});
+
+	test("adds a generated column together with an ordinary column", async () => {
+		const from = await schemaFromDdl("from", ["CREATE TABLE t(a INTEGER)"]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE t(a INTEGER, n INTEGER, g INTEGER GENERATED ALWAYS AS (a+1) STORED)",
+		]);
+
+		const sql = renderMigration(diffSchemas(from, to));
+		expect(sql).toContain('ALTER TABLE "t" ADD COLUMN "n" INTEGER;');
+		expect(sql).toContain(
+			'ALTER TABLE "t" ADD COLUMN "g" INTEGER GENERATED ALWAYS AS (a+1) STORED;',
+		);
+	});
+
+	test("preserves COLLATE on quoted column names", async () => {
+		const from = await schemaFromDdl("from", ["CREATE TABLE t(id INTEGER)"]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE t(id INTEGER, 'odd name' TEXT COLLATE NOCASE)",
+		]);
+
+		expect(renderMigration(diffSchemas(from, to))).toContain(
+			'ALTER TABLE "t" ADD COLUMN "odd name" TEXT COLLATE NOCASE;',
+		);
+	});
+
+	test("releases reused index names from commented table drops", async () => {
+		const from = await schemaFromDdl("from", [
+			"CREATE TABLE stale(id INTEGER)",
+			"CREATE INDEX ix ON stale(id)",
+			"CREATE TABLE keep(id INTEGER)",
+		]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE keep(id INTEGER)",
+			"CREATE INDEX ix ON keep(id)",
+		]);
+
+		const result = diffSchemas(from, to);
+		const sql = renderMigration(result);
+		expect(sql.indexOf('DROP INDEX "ix";')).toBeGreaterThanOrEqual(0);
+		expect(sql.indexOf('DROP INDEX "ix";')).toBeLessThan(
+			sql.indexOf("CREATE INDEX ix ON keep(id);"),
+		);
+
+		const client = createClient({ url: ":memory:" });
+		try {
+			await client.batch(
+				[
+					"CREATE TABLE stale(id INTEGER)",
+					"CREATE INDEX ix ON stale(id)",
+					"CREATE TABLE keep(id INTEGER)",
+				],
+				"write",
+			);
+			await client.executeMultiple(
+				sql
+					.split("\n")
+					.filter((line) => !line.startsWith("--"))
+					.join("\n"),
+			);
+		} finally {
+			client.close();
+		}
+	});
+
+	test("does not create an index for a column left as manual", async () => {
+		const from = await schemaFromDdl("from", ["CREATE TABLE t(id INTEGER)"]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE t(id INTEGER, code TEXT NOT NULL)",
+			"CREATE INDEX ix ON t(code)",
+		]);
+
+		const sql = renderMigration(diffSchemas(from, to));
+		expect(sql).toContain(
+			"-- MANUAL MIGRATION REQUIRED: t.code cannot be added with ALTER TABLE ADD COLUMN",
+		);
+		expect(sql).not.toContain("CREATE INDEX ix ON t(code);");
+	});
+
+	test("allows boolean constant defaults on added columns", async () => {
+		const from = await schemaFromDdl("from", ["CREATE TABLE t(id INTEGER)"]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE t(id INTEGER, enabled BOOLEAN NOT NULL DEFAULT TRUE)",
+		]);
+
+		const result = diffSchemas(from, to);
+		expect(renderMigration(result)).toContain(
+			'ALTER TABLE "t" ADD COLUMN "enabled" BOOLEAN NOT NULL DEFAULT TRUE;',
+		);
+		expect(result.complete).toBe(true);
+	});
+
+	test("treats quoted and unquoted added columns as the same definition", async () => {
+		const from = await schemaFromDdl("from", ["CREATE TABLE t(id INTEGER)"]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE t(id INTEGER, name TEXT)",
+		]);
+		const sql = renderMigration(diffSchemas(from, to));
+		const client = createClient({ url: ":memory:" });
+		try {
+			await client.execute("CREATE TABLE t(id INTEGER)");
+			await client.executeMultiple(sql);
+			const after = await introspectSchema(client, "after");
+			expect(diffSchemas(after, to).steps).toEqual([]);
+		} finally {
+			client.close();
+		}
+	});
+
+	test("allows inline REFERENCES and CHECK on added columns", async () => {
+		const from = await schemaFromDdl("from", [
+			"CREATE TABLE p(id INTEGER PRIMARY KEY)",
+			"CREATE TABLE t(id INTEGER)",
+		]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE p(id INTEGER PRIMARY KEY)",
+			"CREATE TABLE t(id INTEGER, p_id INTEGER REFERENCES p(id), n INTEGER CHECK(n >= 0))",
+		]);
+
+		const result = diffSchemas(from, to);
+		const sql = renderMigration(result);
+		expect(sql).toContain(
+			'ALTER TABLE "t" ADD COLUMN "p_id" INTEGER REFERENCES p(id);',
+		);
+		expect(sql).toContain(
+			'ALTER TABLE "t" ADD COLUMN "n" INTEGER CHECK(n >= 0);',
+		);
+		expect(result.complete).toBe(true);
+	});
+
+	test("marks REFERENCES columns with non-null defaults as manual", async () => {
+		const from = await schemaFromDdl("from", [
+			"CREATE TABLE p(id INTEGER PRIMARY KEY)",
+			"CREATE TABLE t(id INTEGER)",
+		]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE p(id INTEGER PRIMARY KEY)",
+			"CREATE TABLE t(id INTEGER, p_id INTEGER REFERENCES p(id) DEFAULT 1)",
+		]);
+
+		expect(diffSchemas(from, to).complete).toBe(false);
+		expect(renderMigration(diffSchemas(from, to))).not.toContain(
+			'ALTER TABLE "t" ADD COLUMN "p_id"',
+		);
+	});
 });
