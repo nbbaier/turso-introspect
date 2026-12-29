@@ -213,3 +213,19 @@ bun run src/index.ts --help
 bun run build        # Build with tsdown
 bun run dev          # Watch mode
 ```
+
+### Remote smoke test
+
+`bun run smoke` is opt-in and is not part of `bun run ci`. With no Turso test variables it prints that it was skipped and exits 0.
+
+```bash
+turso db create turso-introspect-smoke
+turso db tokens create turso-introspect-smoke
+export TURSO_TEST_URL="libsql://..."
+export TURSO_TEST_TOKEN="..."
+# Optional, for platform-token exchange and Turso CLI settings:
+export TURSO_TEST_PLATFORM_TOKEN="..."
+export TURSO_TEST_ORG="..."
+export TURSO_TEST_DB="turso-introspect-smoke"
+bun run smoke
+```

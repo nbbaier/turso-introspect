@@ -38,7 +38,7 @@ src/
 
 ## Tests
 
-`bun test`, files colocated as `*.test.ts`. Tests build real libsql databases (`:memory:` or a temp `file:` path) rather than mocking the client; `src/cli.test.ts` spawns the CLI against a temp DB file. Nothing exercises a live Turso database: changes to remote auth (platform-token exchange, Turso CLI settings) or remote-only fallbacks need a human run with `-v` against a real database, so say so in the PR.
+`bun test`, files colocated as `*.test.ts`. Tests build real libsql databases (`:memory:` or a temp `file:` path) rather than mocking the client; `src/cli.test.ts` spawns the CLI against a temp DB file. Live Turso coverage is opt-in: `bun run smoke` skips unless `TURSO_TEST_URL` and `TURSO_TEST_TOKEN` are set. Platform-token exchange and Turso CLI settings cases also need `TURSO_TEST_PLATFORM_TOKEN`, `TURSO_TEST_ORG`, and `TURSO_TEST_DB`. Create a throwaway database with `turso db create` and a token with `turso db tokens create`. Never print tokens.
 
 ## Gotchas
 

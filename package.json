@@ -44,6 +44,7 @@
     "build": "tsdown",
     "dev": "tsdown --watch",
     "test": "bun test",
+    "smoke": "bun run scripts/smoke.ts",
     "prepublishOnly": "npm run build",
     "check": "ultracite check",
     "fix": "ultracite fix",
