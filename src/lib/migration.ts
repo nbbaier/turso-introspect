@@ -579,20 +579,6 @@ const isShadowTable = (table: Table, virtualNames: string[]): boolean =>
 		),
 	);
 
-const orphanShadowTables = (tables: Table[]): Table[] => {
-	const virtualNames = new Set(virtualTableNames(tables));
-	return tables.filter((table) =>
-		SHADOW_SUFFIXES.some((suffix) => {
-			const name = asciiLower(table.name);
-			if (!name.endsWith(suffix)) {
-				return false;
-			}
-			const owner = name.slice(0, -suffix.length);
-			return owner.length > 0 && !virtualNames.has(owner);
-		}),
-	);
-};
-
 const emitCreateTable = (table: Table): MigrationStep[] => {
 	if (isVirtualTableSql(table.sql)) {
 		return [
@@ -621,10 +607,17 @@ const collectIndexChanges = (
 	const creates: MigrationStep[] = [];
 	const fromIndexes = indexByName(explicitIndexes(from));
 	const toIndexes = indexByName(explicitIndexes(to));
-	const indexReady = (index: Index): boolean =>
-		index.columns.every(
-			(column) => !unavailableColumns.has(asciiLower(column)),
+	const indexReady = (index: Index): boolean => {
+		if (
+			index.columns.some((column) => unavailableColumns.has(asciiLower(column)))
+		) {
+			return false;
+		}
+		const sql = asciiLower(index.sql ?? "");
+		return ![...unavailableColumns].some((column) =>
+			new RegExp(`(?:^|[^a-z0-9_])${column}(?:$|[^a-z0-9_])`, "u").test(sql),
 		);
+	};
 
 	for (const [key, index] of fromIndexes) {
 		const next = toIndexes.get(key);
@@ -689,6 +682,15 @@ const emitColumnChanges = (
 	for (const [key, column] of toColumns) {
 		const previous = fromColumns.get(key);
 		if (!previous) {
+			if (fromClauses.has(key)) {
+				unavailable.add(asciiLower(column.name));
+				steps.push(
+					manualStep(
+						`${to.name}.${column.name} changed from a generated column; table rebuild needed`,
+					),
+				);
+				continue;
+			}
 			const clause = toClauses.get(key);
 			if (canAddColumn(to, column, clause) && clause) {
 				steps.push(sqlStep(addColumnSql(to.name, column, clause)));
@@ -708,21 +710,60 @@ const emitColumnChanges = (
 					`${to.name}.${column.name} changed (${previous.type} -> ${column.type}); table rebuild needed`,
 				),
 			);
+			continue;
 		}
-	}
-
-	for (const [key, column] of fromColumns) {
-		if (!toColumns.has(key)) {
+		const fromClause = fromClauses.get(key);
+		const toClause = toClauses.get(key);
+		if (
+			fromClause &&
+			toClause &&
+			normalizeSqlFragment(fromClause) !== normalizeSqlFragment(toClause)
+		) {
 			steps.push(
-				destructiveStep(
-					`ALTER TABLE ${quoteIdent(from.name)} DROP COLUMN ${quoteIdent(column.name)};`,
+				manualStep(
+					`${to.name}.${column.name} definition changed; table rebuild needed`,
 				),
 			);
 		}
 	}
 
+	for (const [key, column] of fromColumns) {
+		if (!toColumns.has(key)) {
+			if (column.pk !== 0) {
+				steps.push(
+					manualStep(
+						`${from.name}.${column.name} is a primary key column and cannot be dropped automatically`,
+					),
+				);
+			} else {
+				steps.push(
+					destructiveStep(
+						`ALTER TABLE ${quoteIdent(from.name)} DROP COLUMN ${quoteIdent(column.name)};`,
+					),
+				);
+			}
+		}
+	}
+
+	for (const [key, clause] of fromClauses) {
+		if (toClauses.has(key) || fromColumns.has(key)) {
+			continue;
+		}
+		steps.push(
+			manualStep(
+				`${from.name}.${clauseColumnName(clause) ?? key} generated column was removed; table rebuild needed`,
+			),
+		);
+	}
+
 	for (const [key, clause] of toClauses) {
-		if (fromClauses.has(key) || toColumns.has(key)) {
+		if (fromClauses.has(key)) {
+			continue;
+		}
+		if (toColumns.has(key) && fromClauses.has(key)) {
+			continue;
+		}
+		if (toColumns.has(key)) {
 			continue;
 		}
 		const remainder = columnClauseRemainder(clause);
@@ -834,6 +875,14 @@ const sharedColumnClausesChanged = (from: Table, to: Table): boolean => {
 			return true;
 		}
 	}
+	for (const key of fromClauses.keys()) {
+		if (
+			!toClauses.has(key) &&
+			!from.columns.some((column) => asciiLower(column.name) === key)
+		) {
+			return true;
+		}
+	}
 	return false;
 };
 
@@ -915,23 +964,17 @@ const tableDefinitionChangedBeyondHandledDiffs = (
 		return true;
 	}
 
-	const fromColumns = indexByName(from.columns);
-	const toColumns = indexByName(to.columns);
-	const sharedColumnsUnchanged = from.columns.every((column) => {
-		const next = toColumns.get(asciiLower(column.name));
-		return next === undefined || columnsEqual(column, next);
-	});
-	const clauseNamesChanged =
-		fromClauses.size !== toClauses.size ||
-		[...toClauses.keys()].some((key) => !fromClauses.has(key)) ||
-		[...fromClauses.keys()].some((key) => !toClauses.has(key));
-	const onlyAddedOrRemovedColumns =
-		sharedColumnsUnchanged &&
-		(from.columns.length !== to.columns.length ||
-			to.columns.some((column) => !fromColumns.has(asciiLower(column.name))) ||
-			clauseNamesChanged);
+	for (const [key, clause] of fromClauses) {
+		const next = toClauses.get(key);
+		if (!next) {
+			continue;
+		}
+		if (normalizeSqlFragment(clause) !== normalizeSqlFragment(next)) {
+			return true;
+		}
+	}
 
-	return !onlyAddedOrRemovedColumns;
+	return false;
 };
 
 export const diffSchemas = (from: Schema, to: Schema): MigrationResult => {
@@ -948,26 +991,23 @@ export const diffSchemas = (from: Schema, to: Schema): MigrationResult => {
 	const toTables = indexByName(toVisible);
 	const replacedViews = replacedViewNames(from.views, to.views);
 
-	for (const table of [
-		...orphanShadowTables(from.tables),
-		...orphanShadowTables(to.tables),
-	]) {
-		steps.push(
-			manualStep(
-				`${table.name} looks like a virtual-table shadow table without its virtual table`,
-			),
-		);
-	}
-
-	const removedTables = fromVisible.filter(
-		(table) => !toTables.has(asciiLower(table.name)),
-	);
+	const removedTables = sortTablesTopologically(
+		fromVisible.filter((table) => !toTables.has(asciiLower(table.name))),
+	).toReversed();
 	const addedTables = sortTablesTopologically(
 		toVisible.filter((table) => !fromTables.has(asciiLower(table.name))),
 	);
+	const removedTableNames = new Set(
+		removedTables.map((table) => asciiLower(table.name)),
+	);
 
 	steps.push(
-		...emitTriggerDrops(from.triggers, to.triggers),
+		...emitTriggerDrops(
+			from.triggers.filter(
+				(trigger) => !removedTableNames.has(asciiLower(trigger.table)),
+			),
+			to.triggers,
+		),
 		...emitViewDrops(from.views, to.views),
 	);
 
@@ -1058,12 +1098,20 @@ export const diffSchemas = (from: Schema, to: Schema): MigrationResult => {
 		...indexCreates,
 		...addedTables.flatMap((table) => emitCreateTable(table)),
 	];
-	const releasedIndexDrops = occupiedIndexes.flatMap((index) => {
-		const needed = pendingCreates.some(
-			(step) =>
-				step.kind === "sql" &&
-				asciiLower(step.sql).includes(asciiLower(index.name)),
+	const createdIndexName = (sql: string): string | null => {
+		const match = sql.match(
+			/^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\S+))/iu,
 		);
+		return match?.[1] || match?.[2] || match?.[3] || match?.[4] || null;
+	};
+	const releasedIndexDrops = occupiedIndexes.flatMap((index) => {
+		const needed = pendingCreates.some((step) => {
+			if (step.kind !== "sql") {
+				return false;
+			}
+			const created = createdIndexName(step.sql);
+			return created !== null && asciiLower(created) === asciiLower(index.name);
+		});
 		return needed ? [sqlStep(`DROP INDEX ${quoteIdent(index.name)};`)] : [];
 	});
 
@@ -1079,9 +1127,15 @@ export const diffSchemas = (from: Schema, to: Schema): MigrationResult => {
 		removedTables.map((table) => asciiLower(table.name)),
 	);
 	const viewCreates = emitViewCreates(from.views, to.views).map((step) => {
-		const created = to.views.find((view) =>
-			step.sql.toLowerCase().includes(asciiLower(view.name)),
-		);
+		const created = to.views.find((view) => {
+			const fromView = from.views.find(
+				(previous) => asciiLower(previous.name) === asciiLower(view.name),
+			);
+			return (
+				(!fromView || !sqlEquals(fromView.sql, view.sql)) &&
+				step.sql.trim() === `${view.sql};`
+			);
+		});
 		if (created && occupiedTableNames.has(asciiLower(created.name))) {
 			return manualStep(
 				`view ${created.name} cannot be created until table ${created.name} is dropped`,

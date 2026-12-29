@@ -46,7 +46,7 @@ src/
 - **Index origins**: only `origin = 'c'` indexes are emitted as separate `CREATE INDEX`; `u`/`pk` are part of `CREATE TABLE`.
 - **Foreign keys**: SQLite cannot add FK constraints after creation, so table order comes from the topological sort; cycles must degrade gracefully.
 - **Filtered by default** (unless `--include-system`): `sqlite_*`, `_litestream_*`, `_cf_*`. Virtual tables (FTS5, R-tree) are emitted as comments.
-- **`--diff-format migration`** emits SQL that transforms the first source into the second. Destructive drops are commented out. Rebuild-only changes are `-- MANUAL MIGRATION REQUIRED` comments and exit 1. `.sql` files are executed into `:memory:` and introspected.
+- **`--diff-format migration`** emits SQL that transforms the first source into the second. `DROP TABLE` and `DROP COLUMN` are commented out. Rebuild-only changes are `-- MANUAL MIGRATION REQUIRED` comments. Exit 1 when any commented destructive step or manual step remains. `.sql` files are executed into `:memory:` and introspected.
 - **Style**: tabs, double quotes, `.js` extensions on relative imports, `node:` prefix for builtins. libsql rows are loosely typed: cast fields (`String(row.name)`, `Number(row.cid)`).
 - **Editing `package.json`**: it is tab-indented; prefer `npm pkg set` over string replacement.
 

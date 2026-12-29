@@ -438,4 +438,64 @@ describe("diffSchemas", () => {
 			'ALTER TABLE "t" ADD COLUMN "p_id"',
 		);
 	});
+
+	test("detects a removed generated column", async () => {
+		const from = await schemaFromDdl("from", [
+			"CREATE TABLE t(x INTEGER, g INTEGER GENERATED ALWAYS AS (x*2) VIRTUAL)",
+		]);
+		const to = await schemaFromDdl("to", ["CREATE TABLE t(x INTEGER)"]);
+
+		const result = diffSchemas(from, to);
+		expect(result.steps.length).toBeGreaterThan(0);
+		expect(result.complete).toBe(false);
+	});
+
+	test("does not add a column that already exists as generated", async () => {
+		const from = await schemaFromDdl("from", [
+			"CREATE TABLE t(x INTEGER, g INTEGER GENERATED ALWAYS AS (x*2) VIRTUAL)",
+		]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE t(x INTEGER, g INTEGER)",
+		]);
+
+		const sql = renderMigration(diffSchemas(from, to));
+		expect(sql).not.toContain('ADD COLUMN "g"');
+		expect(sql).toContain("MANUAL MIGRATION REQUIRED");
+	});
+
+	test("does not treat ordinary suffix tables as virtual-table shadows", async () => {
+		const schema = await schemaFromDdl("same", [
+			"CREATE TABLE user_data(id INTEGER)",
+			"CREATE TABLE app_config(k TEXT)",
+		]);
+
+		expect(diffSchemas(schema, schema).steps).toEqual([]);
+	});
+
+	test("does not drop an unrelated index whose name is a prefix", async () => {
+		const from = await schemaFromDdl("from", [
+			"CREATE TABLE old(id INTEGER)",
+			"CREATE INDEX idx ON old(id)",
+			"CREATE TABLE keep(id INTEGER, email TEXT)",
+		]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE keep(id INTEGER, email TEXT)",
+			"CREATE INDEX idx_keep_email ON keep(email)",
+		]);
+
+		const sql = renderMigration(diffSchemas(from, to));
+		expect(sql).not.toContain('DROP INDEX "idx";');
+		expect(sql).toContain("CREATE INDEX idx_keep_email ON keep(email);");
+	});
+
+	test("ignores formatting-only table SQL differences", async () => {
+		const from = await schemaFromDdl("from", [
+			"CREATE TABLE t(a INTEGER, name TEXT)",
+		]);
+		const to = await schemaFromDdl("to", [
+			"CREATE TABLE t(\n  a INTEGER,\n  name TEXT\n)",
+		]);
+
+		expect(diffSchemas(from, to).steps).toEqual([]);
+	});
 });

@@ -148,7 +148,7 @@ turso-introspect diff ./dev.db libsql://production.turso.io
 turso-introspect diff db1 db2 --org myorg --diff-format migration
 ```
 
-Migration mode prints executable SQL for additive changes (`CREATE TABLE`, `CREATE INDEX`, eligible `ALTER TABLE ... ADD COLUMN`, and view/trigger replacements). Destructive statements such as `DROP TABLE` are emitted commented out. Changes that need a table rebuild are printed as `-- MANUAL MIGRATION REQUIRED` comments, and the command exits 1 when any such step remains. `.sql` schema files are loaded into a temporary in-memory database and introspected.
+Migration mode prints executable SQL for additive changes (`CREATE TABLE`, `CREATE INDEX`, eligible `ALTER TABLE ... ADD COLUMN`, and view/trigger replacements). `DROP TABLE` and `DROP COLUMN` are emitted commented out. `DROP INDEX`, `DROP VIEW`, and `DROP TRIGGER` are executable. Changes that need a table rebuild are printed as `-- MANUAL MIGRATION REQUIRED` comments. The command exits 1 when any commented destructive step or manual step remains. `.sql` schema files are loaded into a temporary in-memory database and introspected.
 
 ## Programmatic API
 

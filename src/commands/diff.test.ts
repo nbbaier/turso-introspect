@@ -244,8 +244,8 @@ describe("diff --diff-format migration", () => {
 		expect(exitCode).toBe(1);
 	});
 
-	test("restores commented virtual tables from generated dumps", async () => {
-		const dumpFile = path.join(tempDir, "fts-dump.sql");
+	test("restores commented virtual tables from generated schema files", async () => {
+		const dumpFile = path.join(tempDir, "fts-schema.sql");
 		await fs.writeFile(
 			dumpFile,
 			[
