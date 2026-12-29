@@ -71,6 +71,9 @@ describe("introspectSchema", () => {
 
 		expect(schema.views.map((v) => v.name)).toContain("post_titles");
 		expect(schema.triggers.map((t) => t.name)).toContain("posts_touch");
+		expect(schema.triggers.find((t) => t.name === "posts_touch")?.table).toBe(
+			"posts",
+		);
 	});
 
 	test("falls back to sequential introspection when pragma table-valued functions are unavailable", async () => {

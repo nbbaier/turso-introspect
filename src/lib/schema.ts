@@ -47,6 +47,7 @@ export interface View {
 export interface Trigger {
 	name: string;
 	sql: string;
+	table: string;
 }
 
 export interface Schema {
@@ -331,7 +332,7 @@ export async function introspectSchema(
 		}
 
 		if (type === "trigger") {
-			triggers.push({ name, sql });
+			triggers.push({ name, sql, table: tblName });
 			continue;
 		}
 
