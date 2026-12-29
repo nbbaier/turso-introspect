@@ -75,7 +75,7 @@ program
 	.argument("<db2>", "Second database source")
 	.option(
 		"--diff-format <type>",
-		"Output format: diff (default) or migration",
+		"Output format: diff (default) or migration SQL",
 		"diff",
 	)
 	.option("--org <name>", "Organization (when using db names)")

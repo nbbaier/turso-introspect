@@ -7,6 +7,12 @@ export { CliError } from "./lib/errors.js";
 export { formatJson, formatSql } from "./lib/formatter.js";
 export { formatTypescript } from "./lib/formatter-ts.js";
 export {
+	diffSchemas,
+	type MigrationResult,
+	type MigrationStep,
+	renderMigration,
+} from "./lib/migration.js";
+export {
 	type Column,
 	type ForeignKey,
 	type Index,
