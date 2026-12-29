@@ -1,74 +1,76 @@
 {
-	"name": "turso-introspect",
-	"version": "0.1.0",
-	"description": "A CLI tool to introspect the database schema of a Turso/libsql database.",
-	"keywords": [
-		"turso",
-		"libsql",
-		"sqlite",
-		"schema",
-		"introspection",
-		"cli"
-	],
-	"homepage": "https://github.com/nbbaier/turso-introspect#readme",
-	"bugs": {
-		"url": "https://github.com/nbbaier/turso-introspect/issues"
-	},
-	"repository": {
-		"type": "git",
-		"url": "git+https://github.com/nbbaier/turso-introspect.git"
-	},
-	"license": "MIT",
-	"author": "Nico Baier <nico.baier@gmail.com>",
-	"type": "module",
-	"main": "./dist/api.js",
-	"types": "./dist/api.d.ts",
-	"exports": {
-		".": {
-			"types": "./dist/api.d.ts",
-			"import": "./dist/api.js"
-		},
-		"./package.json": "./package.json"
-	},
-	"bin": {
-		"turso-introspect": "./dist/index.js"
-	},
-	"files": [
-		"dist"
-	],
-	"scripts": {
-		"start": "bun run src/index.ts",
-		"build": "tsdown",
-		"dev": "tsdown --watch",
-		"test": "bun test",
-		"prepublishOnly": "npm run build",
-		"check": "biome check .",
-		"fix": "biome check --write --unsafe .",
-		"typecheck": "tsc --noEmit",
-		"ci": "bun run check && bun run typecheck && bun test && bun run build",
-		"prepare": "node scripts/install-hooks.js"
-	},
-	"publishConfig": {
-		"access": "public"
-	},
-	"devDependencies": {
-		"@biomejs/biome": "2.6.11",
-		"@types/bun": "^1.5.0",
-		"@types/node": "^26.6.12",
-		"lefthook": "^2.3.3",
-		"tsdown": "^0.23.12",
-		"typescript": "^7.1.2"
-	},
-	"dependencies": {
-		"@libsql/client": "^0.18.0",
-		"chalk": "^6.0.1",
-		"commander": "^15.1.0",
-		"diff": "^10.0.1"
-	},
-	"overrides": {
-		"ws": "^8.20.1"
-	},
-	"engines": {
-		"node": ">=22"
-	}
+  "name": "turso-introspect",
+  "version": "0.1.0",
+  "description": "A CLI tool to introspect the database schema of a Turso/libsql database.",
+  "keywords": [
+    "cli",
+    "introspection",
+    "libsql",
+    "schema",
+    "sqlite",
+    "turso"
+  ],
+  "homepage": "https://github.com/nbbaier/turso-introspect#readme",
+  "bugs": {
+    "url": "https://github.com/nbbaier/turso-introspect/issues"
+  },
+  "license": "MIT",
+  "author": "Nico Baier <nico.baier@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nbbaier/turso-introspect.git"
+  },
+  "bin": {
+    "turso-introspect": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "main": "./dist/api.js",
+  "types": "./dist/api.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/api.d.ts",
+      "import": "./dist/api.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "test": "bun test",
+    "prepublishOnly": "npm run build",
+    "check": "ultracite check",
+    "fix": "ultracite fix",
+    "typecheck": "tsc --noEmit",
+    "ci": "bun run check && bun run typecheck && bun test && bun run build",
+    "prepare": "node scripts/install-hooks.js"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "chalk": "^6.0.1",
+    "commander": "^15.1.0",
+    "diff": "^10.0.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "lefthook": "^2.3.3",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.98.0",
+    "tsdown": "^0.23.12",
+    "typescript": "^7.1.2",
+    "ultracite": "8.4.0"
+  },
+  "overrides": {
+    "ws": "^8.20.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
 }

@@ -7,13 +7,13 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
 try {
-	require.resolve("lefthook/package.json");
+  require.resolve("lefthook/package.json");
 } catch {
-	process.exit(0);
+  process.exit(0);
 }
 
 const result = spawnSync("lefthook", ["install"], {
-	stdio: "inherit",
-	shell: true,
+  stdio: "inherit",
+  shell: true,
 });
 process.exit(result.status ?? 1);

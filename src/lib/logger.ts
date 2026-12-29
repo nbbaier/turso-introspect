@@ -1,38 +1,38 @@
 import chalk from "chalk";
 
 export interface LoggerOptions {
-	quiet?: boolean;
-	verbose?: boolean;
+  quiet?: boolean;
+  verbose?: boolean;
 }
 
 export class Logger {
-	constructor(private options: LoggerOptions = {}) {}
+  private readonly options: LoggerOptions;
 
-	info(message: string): void {
-		if (!this.options.quiet) {
-			console.error(chalk.blue(message));
-		}
-	}
+  constructor(options: LoggerOptions = {}) {
+    this.options = options;
+  }
 
-	success(message: string): void {
-		if (!this.options.quiet) {
-			console.error(chalk.green(message));
-		}
-	}
+  info(message: string): void {
+    if (!this.options.quiet) {
+      console.error(chalk.blue(message));
+    }
+  }
 
-	warn(message: string): void {
-		if (!this.options.quiet) {
-			console.error(chalk.yellow("Warning:"), message);
-		}
-	}
+  success(message: string): void {
+    if (!this.options.quiet) {
+      console.error(chalk.green(message));
+    }
+  }
 
-	verbose(message: string): void {
-		if (this.options.verbose && !this.options.quiet) {
-			console.error(chalk.gray(message));
-		}
-	}
+  warn(message: string): void {
+    if (!this.options.quiet) {
+      console.error(chalk.yellow("Warning:"), message);
+    }
+  }
 
-	error(message: string): void {
-		console.error(chalk.red("Error:"), message);
-	}
+  verbose(message: string): void {
+    if (this.options.verbose && !this.options.quiet) {
+      console.error(chalk.gray(message));
+    }
+  }
 }
